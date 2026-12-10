@@ -1,0 +1,10 @@
+{
+  "name": "n8n-zoho-bill-audit",
+  "private": true,
+  "description": "Local test harness for the vendor bill audit n8n workflow. No dependencies.",
+  "scripts": {
+    "test": "node --test",
+    "demo": "node scripts/demo.mjs"
+  },
+  "engines": { "node": ">=20" }
+}

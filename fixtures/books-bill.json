@@ -1,0 +1,31 @@
+{
+  "bill_id": "BILL-0001",
+  "bill_number": "NLS/26-27/0418",
+  "vendor_name": "Northwind Lab Supplies Private Limited",
+  "gst_no": "05ABCDE1234F1Z6",
+  "billing_address": { "state": "" },
+  "source_of_supply": "UK",
+  "destination_of_supply": "UK",
+  "branch_name": "Uttarakhand:05AAAAA0000A1Z8",
+  "date": "2026-09-03",
+  "due_date": "2026-10-01",
+  "reference_number": "PO-00042",
+  "is_reverse_charge_applied": false,
+  "currency_code": "INR",
+  "exchange_rate": 1,
+  "sub_total": 5100,
+  "discount_total": 0,
+  "tax_total": 918,
+  "adjustment": 0,
+  "tds_amount": 0,
+  "taxes": [
+    { "tax_name": "SGST9 (9%)", "tax_amount": 459 },
+    { "tax_name": "CGST9 (9%)", "tax_amount": 459 }
+  ],
+  "line_items": [
+    { "item_id": "ITEM-0011", "purchaseorder_id": "POID-0042", "name": "Reagent kit, HPLC grade", "hsn_or_sac": "3822", "quantity": 10, "rate": 450, "item_total": 4500, "tax_percentage": 18,
+      "line_item_taxes": [ { "tax_name": "SGST9 (9%)", "tax_amount": 405 }, { "tax_name": "CGST9 (9%)", "tax_amount": 405 } ] },
+    { "item_id": "ITEM-0012", "purchaseorder_id": "POID-0042", "name": "Filter paper, 125 mm (box)", "hsn_or_sac": "4823", "quantity": 5, "rate": 120, "item_total": 600, "tax_percentage": 18,
+      "line_item_taxes": [ { "tax_name": "SGST9 (9%)", "tax_amount": 54 }, { "tax_name": "CGST9 (9%)", "tax_amount": 54 } ] }
+  ]
+}

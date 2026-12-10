@@ -1,0 +1,32 @@
+{
+  "document_type": "supplier_invoice",
+  "vendor_name": "Northwind Lab Supplies Pvt. Ltd.",
+  "vendor_gstin": "05ABCDE1234F1Z6",
+  "vendor_pan": "ABCDE1234F",
+  "vendor_state": "Uttarakhand",
+  "place_of_supply": "05-Uttarakhand",
+  "bill_number": "NLS/26-27/0418",
+  "bill_date": "2026-09-01",
+  "due_date": null,
+  "payment_due_days": 30,
+  "po_reference": "PO-00042",
+  "reverse_charge": false,
+  "currency": "INR",
+  "exchange_rate": 1,
+  "line_items": [
+    { "item_code": "", "description": "Reagent kit, HPLC grade", "hsn_sac": "3822", "quantity": 10, "uom": "", "unit_rate": 450, "item_value": 4500, "discount": 0, "taxable_value": 4500, "tax_percent": 18, "cgst": 405, "sgst": 405, "igst": 0, "cess": 0, "line_total": 5310 },
+    { "item_code": "", "description": "Filter paper, 125 mm (box)", "hsn_sac": "4823", "quantity": 5, "uom": "", "unit_rate": 120, "item_value": 600, "discount": 0, "taxable_value": 600, "tax_percent": 18, "cgst": 54, "sgst": 54, "igst": 0, "cess": 0, "line_total": 708 }
+  ],
+  "subtotal": 5100,
+  "total_discount": 0,
+  "total_cgst": 459,
+  "total_sgst": 459,
+  "total_igst": 0,
+  "total_cess": 0,
+  "total_tax": 918,
+  "freight": 0,
+  "other_charges": 0,
+  "tds_tcs": 0,
+  "round_off": 0,
+  "grand_total": 6018
+}

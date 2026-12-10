@@ -1,0 +1,9 @@
+{
+  "purchaseorder_id": "POID-0042",
+  "purchaseorder_number": "PO-00042",
+  "status": "billed",
+  "line_items": [
+    { "item_id": "ITEM-0011", "quantity": 10, "rate": 450, "quantity_received": 10 },
+    { "item_id": "ITEM-0012", "quantity": 5, "rate": 120, "quantity_received": 5 }
+  ]
+}

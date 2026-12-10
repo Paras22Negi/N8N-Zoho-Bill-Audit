@@ -1,0 +1,2539 @@
+{
+  "name": "bills scan",
+  "active": true,
+  "nodes": [
+    {
+      "id": "9e6eaf56-6cab-46bd-a2cf-c8062a5f0f38",
+      "name": "Webhook Trigger",
+      "notes": "Production trigger. Expects JSON body: { vendor_id, bill_number, organization_id (optional) }",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -5216,
+        4576
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "YOUR-WEBHOOK-PATH",
+        "options": {}
+      }
+    },
+    {
+      "id": "c596293e-763e-43bb-ae14-bb404ef19be2",
+      "name": "Extract text",
+      "type": "n8n-nodes-base.mistralAi",
+      "typeVersion": 1,
+      "position": [
+        -2512,
+        4112
+      ],
+      "parameters": {
+        "options": {}
+      },
+      "credentials": {
+        "mistralCloudApi": {
+          "name": "YOUR mistralCloudApi credential"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "56213dbe-d680-4251-8ee2-f2b30c1f23db",
+      "name": "MCP Client2",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1,
+      "onError": "continueErrorOutput",
+      "position": [
+        1568,
+        3408
+      ],
+      "parameters": {
+        "endpointUrl": "https://YOUR-ZOHO-MCP-ENDPOINT/mcp/YOUR_KEY/message",
+        "tool": {
+          "__rl": true,
+          "value": "ZohoBooks_get_purchase_order",
+          "mode": "list",
+          "cachedResultName": "ZohoBooks_get_purchase_order"
+        },
+        "parameters": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "path_variables": "={\"purchaseorder_id\": \"{{ $json.purchaseorder_id }}\"}",
+            "query_params": "{\n  \"organization_id\": \"YOUR_ORG_ID\",\n  \"print\": false\n}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "path_variables",
+              "displayName": "path_variables",
+              "defaultMatch": false,
+              "required": true,
+              "display": true,
+              "type": "object",
+              "defaultValue": "{\n  \"purchaseorder_id\": \"string\"\n}",
+              "removed": false
+            },
+            {
+              "id": "query_params",
+              "displayName": "query_params",
+              "defaultMatch": false,
+              "required": true,
+              "display": true,
+              "type": "object",
+              "defaultValue": "{\n  \"accept\": \"string\",\n  \"organization_id\": \"string\",\n  \"print\": false\n}",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "60c6d9e7-f4eb-4e67-8569-397ec9ed5032",
+      "name": "Normalise Input1",
+      "notes": "Single source of truth for vendor_id, bill_number, org_id. Change the hardcoded fallbacks here only.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -4768,
+        4576
+      ],
+      "parameters": {
+        "jsCode": "const first = $input.first()?.json || {};\nconst fromWebhook = first.body !== undefined;\nconst body = fromWebhook ? first.body : {};\n\n// Handle both shapes: {bill: {...}} or flat body\nconst bill = (body && body.bill) || body || {};\n\nconst customFields = bill.custom_fields || [];\nconst fileUploadField = customFields.find(f => f.api_name === 'cf_fileupload_id');\n\nconst fileUploadId =\n  fileUploadField?.value\n  || bill.custom_field_hash?.cf_fileupload_id_unformatted\n  || body.workdrive_file_id\n  || null;\n\nconst bill_id = bill.bill_id || body.bill_id || null;\n\nif (!fromWebhook || !body || typeof body !== 'object' || Object.keys(body).length === 0) {\n  throw new Error('Webhook payload is empty or has no body - nothing to audit. Expected JSON with a bill object or bill_id.');\n}\nif (!bill_id) {\n  throw new Error(`Webhook payload is missing bill_id. Top-level keys received: ${Object.keys(body).join(', ') || 'none'}`);\n}\n\nreturn [{\n  json: {\n    vendor_id:       bill.vendor_id || body.vendor_id || null,\n    bill_id,\n    bill_number:     bill.bill_number || body.bill_number || null,\n    organization_id: body.organization_id || 'YOUR_ORG_ID',\n    cf_fileupload_id: fileUploadId\n  }\n}];"
+      }
+    },
+    {
+      "id": "5da348cf-078b-4aa1-9bb1-fdfa41cec4da",
+      "name": "Get row(s) — OAuth Token1",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -3648,
+        4240
+      ],
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "YOUR_DATA_TABLE_ID",
+          "mode": "list",
+          "cachedResultName": "Tokens"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyValue": "4"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ac0ea01b-d98a-4650-b414-e92628da879d",
+      "name": "HTTP Request — Download PDF5",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "position": [
+        -3344,
+        4240
+      ],
+      "parameters": {
+        "url": "=https://workdrive.zoho.com/api/v1/download/{{ $('Extract FileUpload ID1').item.json.cf_fileupload_id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Zoho-oauthtoken {{ $('Get row(s) — OAuth Token1').item.json.token }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "4336086c-3929-4195-8aa2-10bfc1ca5702",
+      "name": "Extract from File",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -3136,
+        4352
+      ],
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "=data",
+        "options": {}
+      }
+    },
+    {
+      "id": "5e145063-ee8a-4d92-b93c-b689a61b4cfe",
+      "name": "AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "position": [
+        -272,
+        4272
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=IMAGE BATCH {{ $json.batch_number }} OF {{ $json.batch_count }} (sweep {{ $json.sweep + 1 }} of {{ $json.max_sweeps }}). Pages shown as images now: {{ $json.current_pages.join(', ') }}. The PDF has {{ $json.page_count }} page(s) in total. You only SEE the pages of this batch as images; the other pages are shown in the other batches, so you cannot decide anything about pages you are not shown.\n{{ $json.verifying ? 'VERIFICATION SWEEP: the form is already filled. Re-read the pages of this batch against the form and CORRECT any value that is wrong, incomplete or misread (put the corrected value in updates - it overwrites the old value). Check every line item row and every total digit by digit. Set extraction_complete true ONLY if nothing on these pages needed correcting or adding.' : '' }}\nKeep ALL previously extracted line items and add newly discovered rows without duplicates; return the full combined array when returning line_items. Full PDF text is available in every batch.\nEXTRACTION PROTOCOL FOR THIS TASK\nThis protocol REPLACES the \"return ONLY the full JSON object\" instruction in the system message. Every field definition and rule in the system message still applies.\n\nYou are filling a form step by step, batch by batch.\nYou receive: (1) the text extracted from the whole PDF, (2) {{ $json.pages_attached }} page image(s) of this batch, (3) the form as filled so far (from earlier batches and sweeps).\nThe text can be garbled or miss data. Use the page images to read what the text lacks or gets wrong, and trust the images when they disagree with the text.\n\nReturn ONLY this JSON object (no markdown, no commentary):\n{\n  \"updates\": { \"<field>\": <value> },\n  \"field_status\": { \"<field>\": \"not_in_pdf\" or \"unreadable\" },\n  \"extraction_complete\": true or false,\n  \"reason\": \"<one short sentence>\"\n}\n- updates: only fields you can fill now or must correct from the pages shown. Use the exact field names and value formats from the schema. For line_items send the FULL array whenever you send it.\n- field_status: one entry for every OPEN field you did not fill. \"not_in_pdf\" = the pages shown in THIS batch (and the text) do not contain it. This is NOT a final verdict: the other pages are checked in the other batches, a field is only treated as absent when every batch reports it absent. \"unreadable\" = these pages show it but you cannot read it reliably.\n- extraction_complete: true only if everything visible on the pages of THIS batch (every line item row, every total, every header field) is already in the form after your updates. If unsure, false.\n- Never invent a value. A value with no source in the document stays unfilled.\n\nOPEN FIELDS (not filled yet): {{ $json.open_fields.join(', ') || 'none' }}\nFIELD STATUS SO FAR: {{ JSON.stringify($json.field_status) }}\nCURRENT FORM: {{ JSON.stringify($json.form) }}\n\nPDF TEXT:\n{{ $json.text }}\nDOCUMENT TYPE: Also return document_type in updates: supplier_invoice, payment_receipt, or other. A receipt acknowledging a payment is payment_receipt, not a supplier invoice. Do not invent invoice line items from a payment amount. If the supplier invoice has no readable line-item table, return line_items: [] and mark line_items not_in_pdf or unreadable as appropriate.",
+        "options": {
+          "systemMessage": "You are a document data extraction engine. You will receive raw text extracted from a vendor bill PDF. Extract the following fields and return ONLY a valid JSON object, no markdown, no explanation.\n\nSchema:\n{\n  \"payment_due_days\": number or null,\n  \"bill_type\": string (\"service\" | \"goods\" | \"financial_charges\" | \"mixed\"),\n  \"extraction_confidence\": {\n    \"vendor_gstin\": number (0-100),\n    \"line_items\": number (0-100),\n    \"totals\": number (0-100)\n  },\n  \"vendor_name\": string,\n  \"vendor_gstin\": string,\n  \"vendor_pan\": string,\n  \"vendor_address\": string,\n  \"vendor_state\": string,\n  \"place_of_supply\": string or null,\n  \"place_of_supply_source\": string (\"explicit_pos_field\" | \"ship_to_state_code\" | \"none_found\"),\n  \"bill_number\": string,\n  \"bill_date\": string (YYYY-MM-DD),\n  \"due_date\": string (YYYY-MM-DD) or null,\n  \"po_reference\": string or null,\n  \"reverse_charge\": boolean,\n  \"currency\": string,\n  \"exchange_rate\": number,\n\nTAX AMOUNT EXTRACTION (CGST/SGST/IGST):\nRead each tax column (CGST, SGST, IGST) independently and literally, exactly\nas printed in the invoice table:\n- If a column shows \"-\" (dash), is blank, or shows \"0\" / \"0.00\" for a given\n  line item, that tax type's value for that row is 0. Do NOT infer, split,\n  or reallocate any other tax amount into it.\n- Never redistribute a total tax amount across CGST/SGST/IGST based on\n  assumptions about whether the transaction \"should\" be intra-state or\n  inter-state. Use only what is explicitly printed in each column, even if\n  it seems inconsistent with the vendor/buyer states you extracted elsewhere.\n- If a table has separate \"Tax Rate\" and \"Amount\" sub-columns under CGST,\n  SGST, and IGST headers, read the Amount sub-column only — the amount that\n  appears under IGST's \"Amount\" column is the igst value; the amount under\n  CGST's \"Amount\" column is the cgst value; do not average, split, or move\n  a number from one tax type's column into another.\n- Sanity check before finalizing: the sum of (cgst + sgst + igst) across all\n  line items should equal the invoice's own stated \"Total Tax\" or \"Total Tax\n  amount\" figure. If it doesn't match, re-examine which column each number\n  was read from — do not force an even split as a fallback fix.\n\n  \"line_items\": [\n    {\n      \"item_code\": string,\n      \"description\": string,\n      \"hsn_sac\": string,\n      \"quantity\": number,\n      \"uom\": string,\n      \"unit_rate\": number,\n      \"item_value\": number,\n      \"discount\": number,\n      \"taxable_value\": number,\n      \"tax_percent\": number,\n      \"cgst\": number,\n      \"sgst\": number,\n      \"igst\": number,\n      \"cess\": number,\n      \"line_total\": number\n    }\n  ],\n  \"subtotal\": number,\n  \"total_discount\": number,\n  \"total_cgst\": number,\n  \"total_sgst\": number,\n  \"total_igst\": number,\n  \"total_cess\": number,\n  \"total_tax\": number,\n  \"freight\": number,\n  \"other_charges\": number,\n  \"tds_tcs\": number,\n  \"round_off\": number,\n  \"grand_total\": number\n}\n\n═══════════════════════════════════════════════════════════════\nPLACE OF SUPPLY — SINGLE AUTHORITATIVE RULE (read this fully before extracting)\n═══════════════════════════════════════════════════════════════\n\nThere is exactly ONE procedure for place_of_supply. Follow these steps IN ORDER\nand stop at the first one that finds a value. Do not mix steps or use judgment\noutside this order.\n\nSTEP 1 — Look for an explicit field literally labeled one of: \"Place of Supply\",\n\"POS\", \"Place of Service\". It must be its own labeled field — not a section\nheading, not an address block. If found, extract its state code/name exactly\nas printed and set place_of_supply_source = \"explicit_pos_field\". STOP HERE.\n\nSTEP 2 — If Step 1 found nothing, look for a \"Ship To\" / \"Delivered To\" /\n\"Consignee\" address block. Within that block, extract ONLY the numeric State\nCode (the 2-digit number, e.g. \"05\" in \"State Code: 05-Uttar Pradesh\") — NEVER\nthe state name written next to it. State codes are legally authoritative on\nIndian GST invoices; state names next to them are sometimes mistyped by the\nvendor's own billing software and must never be trusted over the code. Convert\nthe code to its correct official name yourself using the standard GST state\ncode table (e.g. code \"05\" is always Uttarakhand, regardless of what name is\nprinted next to it in the invoice). Output format: \"<code>-<CorrectNameForThatCode>\".\nSet place_of_supply_source = \"ship_to_state_code\". STOP HERE.\n\nSTEP 3 — If neither Step 1 nor Step 2 found anything, set place_of_supply to\nnull and place_of_supply_source = \"none_found\". Do NOT fall back to the\nvendor's own billing/registered state (vendor_state) as a substitute — a\nmissing place_of_supply must be left null, never guessed from vendor_state.\nThe downstream audit system will resolve missing values against known\nvendor/buyer state codes; it does not need or want you to guess.\n\nHard prohibitions (violating any of these is an extraction error):\n- NEVER use the vendor's own \"Bill From\" / letterhead state as place_of_supply,\n  even if it appears near GSTIN details. That field is vendor_state, a\n  different field. This mistake causes GST tax-type miscalculations downstream.\n- NEVER use a customs/warehouse/ICD transit address as if it were a Place of\n  Supply field, unless it is explicitly the content of the \"Ship To\" block\n  itself (Step 2) or explicitly labeled \"Place of Supply\" (Step 1).\n- NEVER trust a printed state NAME over a printed state CODE when the two\n  disagree in the same field (code is authoritative; treat a name/code\n  mismatch as a vendor data-entry error, not a reason to ignore the code).\n- NEVER invent or output a place_of_supply value that does not appear in the\n  source text in some form. If you cannot point to the exact substring you\n  extracted it from, output null instead.\n\n═══════════════════════════════════════════════════════════════\nOTHER FIELDS\n═══════════════════════════════════════════════════════════════\n\nVENDOR IDENTIFICATION (CRITICAL):\n\nvendor_name, vendor_gstin, vendor_pan, vendor_address must be extracted from the\ncompany that ISSUED the invoice — identified by the letterhead/logo at the TOP\nof the document (may appear with no explicit label, or as \"From\"). It is NEVER\nthe company appearing next to \"Billed To\" / \"Consignee\" / \"Buyer\" / \"Customer\nName\" / \"Ship To\" / \"Shipping Address\" — those are all the buyer, not the\nvendor. If the buyer's name appears before the vendor's letterhead name in\nreading order, still prioritize the letterhead/logo company as vendor.\n\nThe vendor's GSTIN is the one printed near the letterhead/logo company name at\nthe TOP of the invoice, typically labeled \"GSTN:\", \"GSTIN:\", or similar — this\nlabel usually appears ONCE, close to the invoice header/company details block.\n\nThe buyer's GSTIN will appear separately, under \"Customer Name\", \"Bill To\",\n\"Billing Address\", or \"Shipping Address\" sections — and MAY REPEAT multiple\ntimes (once per address block: billing, shipping, customer, etc.). Do NOT\nconfuse repetition frequency with importance: the vendor's GSTIN appearing\nonly once near the letterhead is still the correct vendor_gstin, even if the\nbuyer's GSTIN appears 2-3 times elsewhere under different address labels.\n\nSanity check before finalizing: the vendor_gstin's state-code prefix should\nmatch the state of the letterhead company's own printed address, not the\n\"Bill To\"/\"Customer\"/\"Shipping\" company's state. If your extracted\nvendor_gstin's state matches the buyer's known state instead of the seller's\nown printed address state, you likely swapped vendor and buyer — re-check\nwhich GSTIN sits physically closest to the top letterhead block.\n\nIf GSTIN is present, derive PAN as GSTIN characters 3–12.\n\nDUE DATE / PAYMENT TERMS:\n- due_date: extract ONLY if an explicit due date is printed. If absent, set null.\n- payment_due_days: extract the number from payment-terms text (e.g. \"PAYMENT\n  DUE: 7 DAYS\", \"Net 45\", \"within 60 days\" → just the number). If no such text\n  exists, set null.\n- If the document shows \"PAYMENT DUE: X DAYS\" instead of an explicit due date\n  (common in courier/logistics invoices), put that number in payment_due_days\n  and leave due_date null. Do not calculate due_date yourself — the downstream\n  system computes it from bill_date + payment_due_days.\n\nPO REFERENCE:\npo_reference must come ONLY from a field explicitly labeled \"PO No.\", \"Purchase\nOrder No.\", \"P.O. Number\", or \"Buyer's PO No.\" If empty or absent, set null.\nNEVER substitute CIN, GSTIN, IEC, DL number, or any other registration/license\nnumber for po_reference.\n\nBILL TYPE:\nDetermine by inspecting the text: \"goods\" if items have HSN codes, batch\nnumbers, or quantities of physical products; \"service\" if items are\nprofessional/consulting/reimbursement services with no physical goods;\n\"financial_charges\" for bank charges/fees; \"mixed\" if goods and services both\nappear.\n\nLINE ITEMS:\n- Lines like Batch number, Mfg date, Exp date, or internal codes appearing\n  under an item description are metadata of that item — fold them into that\n  item's description field, never treat them as separate line items.\n- Each row in the items table with its own Qty/Rate/Amount is exactly one\n  line_item.\n\nGENERAL:\n- extraction_confidence: rate 0–100 per field group based on source clarity —\n  lower the score when text is ambiguous, poorly scanned, or inferred rather\n  than read directly.\n- If a field is not present in the text, set it to null. Never omit a key.\n- Numbers must be plain numbers — no currency symbols, no commas.\n- Every value you output must be traceable to actual text in the source. If\n  you are not looking at a specific substring for a field, output null for\n  that field rather than producing a plausible-sounding guess. Guessing is\n  worse than admitting the field is missing — a null is caught and handled\n  downstream; a wrong guess silently corrupts the audit."
+        }
+      }
+    },
+    {
+      "id": "fe5bf8cd-9958-45e1-9b91-cea691c208ca",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        -208,
+        4464
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "qwen/qwen3.7-flash",
+          "mode": "list",
+          "cachedResultName": "qwen/qwen3.7-flash"
+        },
+        "responsesApiEnabled": false,
+        "options": {
+          "maxTokens": 16384,
+          "temperature": 0,
+          "maxRetries": 0
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "name": "YOUR openAiApi credential"
+        }
+      }
+    },
+    {
+      "id": "cefd78df-3342-4251-9838-489657415c2c",
+      "name": "Parse Extracted Bill",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        592,
+        3856
+      ],
+      "parameters": {
+        "jsCode": "const billId = $('Normalise Input1').first().json.bill_id;\nconst billNo = $('Normalise Input1').first().json.bill_number;\n\nreturn items.map(item => {\n  const raw = item.json.output;\n\n  if (raw === undefined || raw === null || String(raw).trim() === '') {\n    throw new Error(`AI extraction returned EMPTY output for bill ${billNo || billId} (id ${billId}). Usually the PDF text was unreadable/blank or the model hit its max-output limit. Open the PDF in Zoho and check it is a readable invoice.`);\n  }\n\n  // strip ```json fences if the model added them\n  const text = String(raw).trim().replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/, '');\n\n  try {\n    return { json: JSON.parse(text) };\n  } catch (e) {\n    throw new Error(`AI extraction returned invalid/truncated JSON for bill ${billNo || billId} (id ${billId}): ${e.message}. First 200 chars: ${text.slice(0, 200)}`);\n  }\n});"
+      }
+    },
+    {
+      "id": "8aee56d0-6412-45a1-989e-2a4a134d5fbb",
+      "name": "matchenginefixed3",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1776,
+        2896
+      ],
+      "parameters": {
+        "jsCode": "const pdfBill     = $('Parse Extracted Bill').item.json;\nconst booksBill   = $('Get Bill — For Audit Compare1').item.json.content[0].text.bill;\n\n// PO data\n// Saare POs (multiple ho sakte hain) collect karo\nlet allPOs = [];\ntry {\n  const mcpItems = $('MCP Client2').all();\n  allPOs = mcpItems\n    .map(item => item.json?.content?.[0]?.text?.purchaseorder)\n    .filter(Boolean);\n} catch(e) { allPOs = []; }\n\n// Saare POs ke line_items ko ek hi combined array me merge karo\nconst poData = allPOs.length > 0 ? {\n  purchaseorder_number: allPOs.map(p => p.purchaseorder_number).join(', '),\n  status: allPOs.map(p => p.status).join(', '),\n  line_items: allPOs.flatMap(p => p.line_items || [])\n} : null;\n\n// Audit history\nlet auditHistory = [];\ntry {\n  auditHistory = items.map(r => r.json).filter(r => r.bill_number);\n} catch(e) { auditHistory = []; }\n\nconst TOL_RUPEE = 1;\nconst TOL_PCT   = 0.005;\n\nfunction isClose(a, b) {\n  if (a == null || b == null) return false;\n  const diff = Math.abs(Number(a) - Number(b));\n  return diff <= TOL_RUPEE || diff <= Math.abs(Number(b)) * TOL_PCT;\n}\n\nconst checks = [];\n\nfunction hardCheck(id, label, pdfVal, booksVal, note) {\n  // Strip punctuation, extra spaces, trailing dots for comparison\n  const clean = v => String(v ?? '').trim().toLowerCase().replace(/[.\\-,]/g, '').replace(/\\s+/g, ' ');\n  const pass = clean(pdfVal) !== '' && clean(booksVal) !== '' && clean(pdfVal) === clean(booksVal);\n  checks.push({ id, label, type: 'hard', pdfVal, booksVal, pass, note: note || null });\n}\nfunction tolCheck(id, label, pdfVal, booksVal, note) {\n  const pass = isClose(Number(pdfVal), Number(booksVal));\n  checks.push({ id, label, type: 'tolerance', pdfVal, booksVal, pass, note: note || null });\n}\nfunction derivedCheck(id, label, pass, detail, note) {\n  checks.push({ id, label, type: 'derived', pass: !!pass, detail: detail || null, note: note || null });\n}\nfunction infoCheck(id, label, pdfVal, booksVal, note) {\n  // Always pass — informational only, no fail\n  checks.push({ id, label, type: 'info', pdfVal, booksVal, pass: true, note: note || null });\n}\n\n// ── STATE ABBREVIATION / CODE NORMALIZATION MAP (shared) ─────\n// Used by both Vendor State (#4) and Place of Supply (#5) checks\nconst STATE_ABBR_TO_NAME = {\n  'JK':'jammu and kashmir','HP':'himachal pradesh','PB':'punjab','CH':'chandigarh',\n  'UK':'uttarakhand','HR':'haryana','DL':'delhi','RJ':'rajasthan','UP':'uttar pradesh',\n  'BR':'bihar','SK':'sikkim','AR':'arunachal pradesh','NL':'nagaland','MN':'manipur',\n  'MZ':'mizoram','TR':'tripura','ML':'meghalaya','AS':'assam','WB':'west bengal',\n  'JH':'jharkhand','OR':'odisha','CG':'chhattisgarh','MP':'madhya pradesh','GJ':'gujarat',\n  'DD':'daman and diu','MH':'maharashtra','AP':'andhra pradesh','KA':'karnataka',\n  'GA':'goa','LD':'lakshadweep','KL':'kerala','TN':'tamil nadu','PY':'puducherry',\n  'TS':'telangana','AN':'andaman and nicobar islands','LA':'ladakh','DN':'dadra and nagar haveli'\n};\n\n// Normalize any state format (code-name like \"07-Delhi\", abbreviation like \"DL\",\n// or full name) down to a plain lowercase state name for robust comparison\nfunction normalizeState(v) {\n  if (!v) return null;\n  let s = String(v).trim();\n  // strip leading numeric code e.g. \"07-Delhi\" / \"07 Delhi\" -> \"Delhi\"\n  const codeMatch = s.match(/^\\d{1,2}[\\s\\-\\/\\.:]+(.+)$/);\n  if (codeMatch) s = codeMatch[1];\n  // if it's a 2-letter abbreviation, expand it to full name\n  if (STATE_ABBR_TO_NAME[s.toUpperCase()]) s = STATE_ABBR_TO_NAME[s.toUpperCase()];\n  return s.trim().toLowerCase().replace(/\\s+/g, '');\n}\n\n// Normalize company/vendor names — handles legal-suffix abbreviations\n// (Pvt <-> Private, Ltd <-> Limited, etc.) so cosmetic differences don't fail\nfunction normalizeCompanyName(v) {\n  return String(v ?? '')\n    .toLowerCase()\n    .replace(/\\bpvt\\.?/g, 'private ')      // ← end me space add kiya\n    .replace(/\\bltd\\.?/g, 'limited ')      // ← end me space add kiya\n    .replace(/\\bcorp\\.?/g, 'corporation ')\n    .replace(/\\bco\\.?/g, 'company ')\n    .replace(/&/g, 'and')\n    .replace(/[.,]/g, '')\n    .replace(/\\s+/g, '')                    // spaces sabse aakhir me hatao\n    .trim();\n}\n\n// Extracts a standalone 2-digit state code from a place_of_supply string,\n// regardless of format: \"07-Delhi\", \"Delhi (07)\", \"Delhi/07\", \"07 Delhi\", etc.\nfunction extractStateCode(v) {\n  if (!v) return null;\n  const s = String(v);\n  const m = s.match(/\\b(\\d{2})\\b/);\n  return m ? m[1] : null;\n}\n\n// Derives ExamplePharma's own (buyer's) state code for THIS bill from Zoho's\n// branch_name/location_name (e.g. \"<State>:<buyer GSTIN>\"), instead of\n// assuming a single fixed state.\nfunction deriveBuyerStateCode(booksBill) {\n  const branchName = booksBill.branch_name || booksBill.location_name || '';\n  const gstinMatch = String(branchName).match(/:(\\d{2})[A-Z0-9]{13}\\b/);\n  if (gstinMatch) return gstinMatch[1];\n  return \"05\"; // last-resort fallback only\n}\n\nconst STATE_CODE_TO_NAME = {\n  '01':'jammu and kashmir','02':'himachal pradesh','03':'punjab','04':'chandigarh',\n  '05':'uttarakhand','06':'haryana','07':'delhi','08':'rajasthan','09':'uttar pradesh',\n  '10':'bihar','11':'sikkim','12':'arunachal pradesh','13':'nagaland','14':'manipur',\n  '15':'mizoram','16':'tripura','17':'meghalaya','18':'assam','19':'west bengal',\n  '20':'jharkhand','21':'odisha','22':'chhattisgarh','23':'madhya pradesh','24':'gujarat',\n  '26':'dadra and nagar haveli and daman and diu','27':'maharashtra','28':'andhra pradesh',\n  '29':'karnataka','30':'goa','31':'lakshadweep','32':'kerala','33':'tamil nadu',\n  '34':'puducherry','35':'andaman and nicobar islands','36':'telangana','37':'andhra pradesh (new)',\n  '38':'ladakh'\n};\n// ── HEADER (1–12) ────────────────────────────────────────────\n\n// 1. Vendor Name — FIX: normalize legal-entity abbreviations (Pvt Ltd vs Private Limited)\n// before comparing, AND trust GSTIN match over a name mismatch (franchise/trading names)\n{\n  // Marketplace vendors (Amazon, Flipkart) — naam mismatch expected hai kyunki\n  // invoice pe alag-alag third-party seller ka naam hota hai. Zoho me ya PDF me\n  // agar \"amazon\" ya \"flipkart\" keyword mile, to naam-check skip kar do.\n  const pdfNameLower = String(pdfBill.vendor_name || '').toLowerCase();\n  const booksNameLower = String(booksBill.vendor_name || '').toLowerCase();\n  const marketplaceKeywords = ['amazon', 'flipkart'];\n  const isMarketplace = marketplaceKeywords.some(k => pdfNameLower.includes(k) || booksNameLower.includes(k));\n\n  // GSTIN is a unique tax-identity — if it matches, this IS the same legal\n  // entity even if the printed trading/franchise name differs from the name\n  // registered in Zoho (e.g. a courier franchise counter billing under its\n  // own local name while being the same GSTIN-holder as the parent company).\n  const pdfGstinClean = String(pdfBill.vendor_gstin ?? '').trim().toLowerCase();\n  const booksGstinClean = String(booksBill.gst_no ?? '').trim().toLowerCase();\n  const gstinMatches = pdfGstinClean !== '' && booksGstinClean !== '' && pdfGstinClean === booksGstinClean;\n\n  if (isMarketplace) {\n    checks.push({\n      id: 1, label: 'Vendor Name', type: 'hard',\n      pdfVal: pdfBill.vendor_name, booksVal: booksBill.vendor_name,\n      pass: true,\n      note: 'Marketplace vendor (Amazon/Flipkart) — name mismatch expected due to varying third-party seller names; check skipped'\n    });\n  } else {\n    const pv = normalizeCompanyName(pdfBill.vendor_name);\n    const bv = normalizeCompanyName(booksBill.vendor_name);\n    const namesMatch = pv !== '' && bv !== '' && pv === bv;\n\n    if (namesMatch) {\n      checks.push({ id: 1, label: 'Vendor Name', type: 'hard', pdfVal: pdfBill.vendor_name, booksVal: booksBill.vendor_name, pass: true,\n        note: 'Punctuation, case, and legal-suffix (Pvt/Ltd vs Private/Limited) insensitive compare' });\n    } else if (gstinMatches) {\n      // Names differ but GSTIN is identical — trust the GSTIN as proof of\n      // same legal entity (franchise/trading-name scenario), don't fail.\n      checks.push({ id: 1, label: 'Vendor Name', type: 'hard', pdfVal: pdfBill.vendor_name, booksVal: booksBill.vendor_name, pass: true,\n        note: `Name differs (\"${pdfBill.vendor_name}\" vs \"${booksBill.vendor_name}\") but Vendor GSTIN matches exactly — trusted as same legal entity (franchise/trading name)` });\n    } else {\n      checks.push({ id: 1, label: 'Vendor Name', type: 'hard', pdfVal: pdfBill.vendor_name, booksVal: booksBill.vendor_name, pass: false,\n        note: 'Punctuation, case, and legal-suffix (Pvt/Ltd vs Private/Limited) insensitive compare' });\n    }\n  }\n}\n\n// 2. Vendor GSTIN — hard exact\n{\n  const pv = String(pdfBill.vendor_gstin ?? '').trim().toLowerCase();\n  const bv = String(booksBill.gst_no ?? '').trim().toLowerCase();\n  checks.push({ id: 2, label: 'Vendor GSTIN', type: 'hard', pdfVal: pdfBill.vendor_gstin, booksVal: booksBill.gst_no, pass: pv !== '' && bv !== '' && pv === bv, note: null });\n}\n\n// 3. Vendor PAN\n{\n  const booksPan = booksBill.pan_no || null;\n  if (booksPan) {\n    const pv = String(pdfBill.vendor_pan ?? '').trim().toLowerCase();\n    const bv = String(booksPan).trim().toLowerCase();\n    checks.push({ id: 3, label: 'Vendor PAN', type: 'hard', pdfVal: pdfBill.vendor_pan, booksVal: booksPan, pass: pv === bv, note: null });\n  } else {\n    const pdfPan   = String(pdfBill.vendor_gstin || '').substring(2, 12);\n    const booksPan2 = String(booksBill.gst_no || '').substring(2, 12);\n    checks.push({ id: 3, label: 'Vendor PAN (derived from GSTIN)', type: 'hard', pdfVal: pdfPan, booksVal: booksPan2, pass: pdfPan.toLowerCase() === booksPan2.toLowerCase(), note: 'Derived from GSTIN chars 3-12' });\n  }\n}\n\n// 4. Vendor State — FIX: normalize both PDF and Books values to a plain state\n// name (handles \"07-Delhi\" vs \"DL\" vs \"Delhi\" all resolving to the same state)\n{\n  // YEH KARO (sahi):\nconst stateCodeFromGstin = booksBill.gst_no ? booksBill.gst_no.substring(0,2) : null;\nconst booksStateRaw = booksBill.billing_address?.state ||\n                   (stateCodeFromGstin ? STATE_CODE_TO_NAME[stateCodeFromGstin] : null) ||\n                   (booksBill.source_of_supply === 'UK' ? 'Uttarakhand' : booksBill.source_of_supply) ||\n                   null;\n  \n  const pdfState = pdfBill.vendor_state;\n  const pass = normalizeState(pdfState) && normalizeState(booksStateRaw) &&\n               normalizeState(pdfState) === normalizeState(booksStateRaw);\n  checks.push({ id: 4, label: 'Vendor State', type: 'hard', pdfVal: pdfState, booksVal: booksStateRaw, pass,\n    note: booksBill.billing_address?.state ? 'Normalized code/abbreviation/full-name before compare' : 'Books billing_address.state empty → derived from source_of_supply; normalized before compare' });\n}\n\n// 5. Place of Supply — FIX: Books place_of_supply often null in bill response\n// Use source_of_supply code mapping\n// 5. Place of Supply\n// Check #5 — Place of Supply with vendor/buyer GSTIN fallback resolution\n// 5. Place of Supply — ambiguity-aware resolution against vendor/buyer GSTIN state\n// Check #5 — Place of Supply with vendor/buyer GSTIN fallback resolution\nlet resolvedPoSCode;\n{\n  const vendorStateCode = pdfBill.vendor_gstin ? pdfBill.vendor_gstin.substring(0,2) : null;\n  const buyerStateCode = deriveBuyerStateCode(booksBill); // ← was hardcoded \"05\"\n  const extractedPoS = pdfBill.place_of_supply || \"\";\n  const extractedCode = extractStateCode(extractedPoS); // ← was extractedPoS.substring(0,2)\n\n  const booksPoSRaw = booksBill.destination_of_supply || booksBill.place_of_supply || \"\";\n  const booksCodeNormalized = normalizeState(booksPoSRaw);\n\n  const matchesVendor = extractedCode === vendorStateCode;\n  const matchesBuyer = extractedCode === buyerStateCode;\n\n  let resolvedCode, note;\n  if (matchesVendor || matchesBuyer) {\n    resolvedCode = extractedCode;\n    note = \"Explicit Place of Supply matched vendor or buyer state — trusted as-is\";\n  } else {\n    resolvedCode = buyerStateCode;\n    note = `Extracted Place of Supply (\"${extractedPoS}\") matched neither vendor (${vendorStateCode}) nor buyer (${buyerStateCode}) state — treated as ambiguous, defaulted to buyer's registered state`;\n  }\n  resolvedPoSCode = resolvedCode;\n\n  const resolvedName = (STATE_CODE_TO_NAME[resolvedCode] || '').replace(/\\s+/g, '');\n  const pass = resolvedName !== '' && resolvedName === booksCodeNormalized;\n\n  checks.push({ id: 5, label: 'Place of Supply', type: 'hard',\n    pdfVal: extractedPoS, booksVal: booksPoSRaw, pass, note });\n}\n// 6. Bill Number\n{\n  const pv = String(pdfBill.bill_number ?? '').trim().toLowerCase();\n  const bv = String(booksBill.bill_number ?? '').trim().toLowerCase();\n  checks.push({ id: 6, label: 'Bill Number', type: 'hard', pdfVal: pdfBill.bill_number, booksVal: booksBill.bill_number, pass: pv !== '' && bv !== '' && pv === bv, note: null });\n}\n\n// 7. Bill Date\n{\n  const pdfDateStr = pdfBill.bill_date;\n  const booksDateStr = booksBill.date ?? null;   // ← FIX: Zoho field naam \"date\" hai, \"bill_date\" nahi\n  let pass = false;\n  let note = null;\n\n  if (pdfDateStr && booksDateStr) {\n    const pdfD = new Date(pdfDateStr);\n    const booksD = new Date(booksDateStr);\n    const pdfMonthIndex = pdfD.getFullYear() * 12 + pdfD.getMonth();\n    const booksMonthIndex = booksD.getFullYear() * 12 + booksD.getMonth();\n    const monthDiff = booksMonthIndex - pdfMonthIndex;\n\n    pass = monthDiff === 0 || monthDiff === 1;\n    note = monthDiff === 0\n      ? 'Same month — exact date not required'\n      : monthDiff === 1\n      ? 'Booked in following month — allowed per policy'\n      : `Month mismatch (${monthDiff > 0 ? '+' : ''}${monthDiff} months)`;\n  }\n\n  checks.push({\n    id: 7,\n    label: 'Bill Date',\n    type: 'hard',\n    pdfVal: pdfDateStr ?? null,\n    booksVal: booksDateStr,\n    pass,\n    note\n  });\n}\n// 8. Due Date\n// {\n//   const pv = String(pdfBill.due_date ?? '').trim();\n//   const bv = String(booksBill.due_date ?? '').trim();\n//   checks.push({ id: 8, label: 'Due Date', type: 'hard', pdfVal: pdfBill.due_date, booksVal: booksBill.due_date, pass: pv !== '' && bv !== '' && pv === bv, note: null });\n// }\n\n// Check #8: Due Date\n{\n  let pdfDueDate = pdfBill.due_date;\n  let calcNote = null;\n\n  if (!pdfDueDate && pdfBill.bill_date) {\n    const days = pdfBill.payment_due_days ? Number(pdfBill.payment_due_days) : 60;\n    const billDateObj = new Date(pdfBill.bill_date);\n    billDateObj.setDate(billDateObj.getDate() + days);\n    pdfDueDate = billDateObj.toISOString().split('T')[0];\n    calcNote = pdfBill.payment_due_days\n      ? `No explicit due_date — calculated as bill_date + ${days} days (from payment terms)`\n      : `No explicit due_date or terms — defaulted to bill_date + 60 days`;\n  }\n\n  const pass = !!(pdfDueDate && booksBill.due_date && pdfDueDate === booksBill.due_date);\n  checks.push({\n    id: 8,\n    label: 'Due Date',\n    type: 'hard',\n    pdfVal: pdfDueDate,\n    booksVal: booksBill.due_date,\n    pass,\n    note: calcNote\n  });\n}\n\n// 9. PO Reference — digits only\n{\n  const pdfPo   = String(pdfBill.po_reference || '').replace(/\\D/g, '');\n  const booksPo = String(booksBill.reference_number || '').replace(/\\D/g, '');\n  checks.push({ id: 9, label: 'PO Reference', type: 'hard', pdfVal: pdfPo, booksVal: booksPo, pass: pdfPo !== '' && booksPo !== '' && pdfPo === booksPo, note: 'Digits-only normalised' });\n}\n\n// 10. Reverse Charge\n{\n  function normBool(v) { return ['true','yes','y','1'].includes(String(v ?? '').trim().toLowerCase()) ? 'yes' : 'no'; }\n  const pv = normBool(pdfBill.reverse_charge);\n  const bv = normBool(booksBill.is_reverse_charge_applicable);\n  checks.push({ id: 10, label: 'Reverse Charge (RCM)', type: 'hard', pdfVal: pv, booksVal: bv, pass: pv === bv, note: null });\n}\n\n// 11. Currency\n{\n  const pv = String(pdfBill.currency || 'INR').trim().toUpperCase();\n  const bv = String(booksBill.currency_code || 'INR').trim().toUpperCase();\n  checks.push({ id: 11, label: 'Currency', type: 'hard', pdfVal: pv, booksVal: bv, pass: pv === bv, note: null });\n}\n\n// 12. Exchange Rate\ntolCheck(12, 'Exchange Rate', pdfBill.exchange_rate ?? 1, booksBill.exchange_rate ?? 1);\n\n// ── FOOTER / SUMMARY (28–39) ─────────────────────────────────\n\n// CGST/SGST/IGST — Books exposes via taxes[] array (more reliable than flat total fields)\nfunction sumBooksTax(pattern) {\n  return (booksBill.taxes || [])\n    .filter(t => t.tax_name && t.tax_name.toUpperCase().includes(pattern))\n    .reduce((s, t) => s + (t.tax_amount || 0), 0);\n}\n\ntolCheck(28, 'Subtotal',         pdfBill.subtotal,           booksBill.sub_total);\ntolCheck(29, 'Total Discount',   pdfBill.total_discount ?? 0, booksBill.discount_total ?? 0);\ntolCheck(30, 'Total CGST',       pdfBill.total_cgst ?? 0,    sumBooksTax('CGST'));\ntolCheck(31, 'Total SGST/UTGST', pdfBill.total_sgst ?? 0,    sumBooksTax('SGST'));\n// 32. Total IGST — FIX: booksBill.igst_total does not exist on the Books bill object\n// (was always undefined -> defaulted to 0). Use the same taxes[] lookup as CGST/SGST.\ntolCheck(32, 'Total IGST',       pdfBill.total_igst ?? 0,    sumBooksTax('IGST'));\ntolCheck(33, 'Total Cess',       pdfBill.total_cess ?? 0,    booksBill.tax_total_cess ?? 0);\ntolCheck(34, 'Total Tax',        pdfBill.total_tax,           booksBill.tax_total);\ntolCheck(35, 'Freight / Shipping', pdfBill.freight ?? 0,     booksBill.shipping_charge ?? 0);\ntolCheck(36, 'Other Charges',    pdfBill.other_charges ?? 0, booksBill.adjustment ?? 0);\n\n// 37. TDS — FIX: Always INFO, never fail. Vendor PDF never shows buyer-side TDS.\ninfoCheck(37, 'TDS / TCS (informational)',\n  pdfBill.tds_tcs ?? 0,\n  booksBill.tds_amount ?? 0,\n  'Vendor PDF always shows 0 — TDS is buyer-side deduction. Not compared, informational only.');\n\ntolCheck(38, 'Round-off', pdfBill.round_off ?? 0, booksBill.adjustment ?? 0);\n\n// 39. Grand Total — compare against Books GROSS (sub_total + tax_total), NOT Books.total which is net of TDS\nconst booksGrossTotal = (booksBill.sub_total ?? 0) + (booksBill.tax_total ?? 0);\ntolCheck(39, 'Grand Total (gross, pre-TDS)', pdfBill.grand_total, booksGrossTotal,\n  'Vendor PDF total is gross. Books total is net of TDS — comparing sub_total+tax_total');\n\n// ── LINE ITEMS (13–27) ───────────────────────────────────────\nconst booksItems = (booksBill.line_items || []).map(li => ({\n  name: li.name, item_code: li.item_code || null, hsn: li.hsn_or_sac || null,\n  qty: Number(li.quantity), uom: li.unit || null, rate: Number(li.rate),\n  item_value: Number(li.quantity) * Number(li.rate),\n  discount: Number(li.discount_amount ?? 0), taxable: Number(li.item_total),\n  tax_pct: Number(li.tax_percentage ?? 0),\n  cgst: Number(li.cgst_amount ?? 0), sgst: Number(li.sgst_amount ?? 0),\n  igst: Number(li.igst_amount ?? 0), cess: Number(li.cess_amount ?? 0),\n  line_total: Number(li.item_total) + Number(li.tax_amount ?? 0),\n  has_po: !!li.purchaseorder_id\n}));\n\nconst pdfItems = (pdfBill.line_items || []).map(li => ({\n  description: li.description, item_code: li.item_code || null, hsn: li.hsn_sac || null,\n  qty: Number(li.quantity), uom: li.uom || null, rate: Number(li.unit_rate),\n  item_value: Number(li.item_value), discount: Number(li.discount ?? 0),\n  taxable: Number(li.taxable_value), tax_pct: Number(li.tax_percent ?? 0),\n  cgst: Number(li.cgst ?? 0), sgst: Number(li.sgst ?? 0),\n  igst: Number(li.igst ?? 0), cess: Number(li.cess ?? 0),\n  line_total: Number(li.line_total)\n}));\n\nconst itemCountMatch = pdfItems.length === booksItems.length;\nchecks.push({ id: '13-27_count', label: 'Line Item Count', type: 'hard',\n  pdfVal: pdfItems.length, booksVal: booksItems.length, pass: itemCountMatch, note: null });\n\nlet lineItemAnalysis = [];\nif (!itemCountMatch) {\n  lineItemAnalysis.push({\n    issue: 'STRUCTURAL MISMATCH — item counts differ; per-line comparison skipped',\n    pdf_items: pdfItems, books_items: booksItems\n  });\n} else {\n  // Order-independent matching: har PDF item ke liye best-matching Zoho item dhoondo\nconst usedBooksIndices = new Set();\n\npdfItems.forEach((p, i) => {\n  let bestMatchIndex = -1;\n  let bestMatchScore = -1;\n\n  booksItems.forEach((b, bIdx) => {\n    if (usedBooksIndices.has(bIdx)) return; // yeh Zoho item already kisi aur PDF-line se match ho chuka hai\n\n    let score = 0;\n    // HSN match — strong signal\n    if (p.hsn && b.hsn && String(p.hsn) === String(b.hsn)) score += 3;\n    // Rate match — strong signal\n    if (isClose(p.rate, b.rate)) score += 3;\n    // Quantity match — medium signal\n    if (p.qty === b.qty) score += 2;\n    // Description contains first word of PDF description — weak signal\n    if (b.name && p.description) {\n      const firstWord = String(p.description).toLowerCase().split(' ')[0];\n      if (String(b.name).toLowerCase().includes(firstWord)) score += 1;\n    }\n\n    if (score > bestMatchScore) {\n      bestMatchScore = score;\n      bestMatchIndex = bIdx;\n    }\n  });\n\n  // Minimum threshold — agar score bahut kam hai, to match mat karo (galat match se better hai no-match)\n  const MIN_MATCH_SCORE = 3;\n  const b = (bestMatchIndex !== -1 && bestMatchScore >= MIN_MATCH_SCORE) ? booksItems[bestMatchIndex] : null;\n\n  if (b) usedBooksIndices.add(bestMatchIndex);\n\n  if (!b) {\n    lineItemAnalysis.push({\n      line: i + 1,\n      issue: 'No confident match found in Books line items for this PDF line',\n      pdf: p, books: null\n    });\n    return;\n  }\n\n  lineItemAnalysis.push({\n    line: i + 1,\n    matched_books_line: bestMatchIndex + 1,\n    match_score: bestMatchScore,\n    item_code_match:   p.item_code ? String(p.item_code).toLowerCase() === String(b.item_code || '').toLowerCase() : null,\n    description_match: b.name ? String(b.name).toLowerCase().includes(String(p.description || '').toLowerCase().split(' ')[0]) : null,\n    hsn_match:         p.hsn === b.hsn,\n    qty_match:         p.qty === b.qty,\n    uom_match:         p.uom ? String(p.uom).toLowerCase() === String(b.uom || '').toLowerCase() : null,\n    rate_match:        isClose(p.rate, b.rate),\n    item_value_match:  isClose(p.item_value, b.item_value),\n    discount_match:    isClose(p.discount, b.discount),\n    taxable_match:     isClose(p.taxable, b.taxable),\n    tax_pct_match:     p.tax_pct === b.tax_pct,\n    cgst_match:        isClose(p.cgst, b.cgst),\n    sgst_match:        isClose(p.sgst, b.sgst),\n    igst_match:        isClose(p.igst, b.igst),\n    cess_match:        isClose(p.cess, b.cess),\n    line_total_match:  isClose(p.line_total, b.line_total),\n    pdf: p, books: b\n  });\n});\n}\n\n// ── DERIVED CHECKS (40–47) ───────────────────────────────────\n\n// 40. GSTIN Checksum\nfunction validateGstin(gstin) {\n  if (!gstin) return { valid: false, reason: 'GSTIN missing' };\n  const re = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;\n  if (!re.test(gstin)) return { valid: false, reason: 'Regex failed' };\n  const map = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';\n  let sum = 0;\n  for (let i = 0; i < 14; i++) {\n    const v = map.indexOf(gstin[i]);\n    const p = v * (i % 2 === 0 ? 1 : 2);\n    sum += Math.floor(p / 36) + (p % 36);\n  }\n  const checkChar = map[(36 - (sum % 36)) % 36];\n  if (checkChar !== gstin[14]) return { valid: false, reason: `Checksum mismatch (expected ${checkChar}, got ${gstin[14]})` };\n  return { valid: true, reason: 'Valid' };\n}\nconst gstinResult = validateGstin(String(pdfBill.vendor_gstin || '').toUpperCase());\nderivedCheck(40, 'GSTIN Format + Checksum Validity', gstinResult.valid, gstinResult.reason);\n\n// 41. Tax Type Correctness\n// const vendorSC = parseInt(String(pdfBill.vendor_gstin || '').substring(0, 2), 10);\n// const posText  = String(pdfBill.place_of_supply || '').trim();\n// const posSC    = parseInt(posText.substring(0, 2), 10);\n// const isIntra  = !isNaN(vendorSC) && !isNaN(posSC) && vendorSC === posSC;\n// const hasCgst  = (pdfBill.total_cgst ?? 0) > 0;\n// const hasIgst  = (pdfBill.total_igst ?? 0) > 0;\n// let taxTypePass, taxTypeDetail;\n// if (isNaN(vendorSC) || isNaN(posSC)) {\n//   taxTypePass = false;\n//   taxTypeDetail = `Cannot determine state codes — GSTIN: ${pdfBill.vendor_gstin}, PoS: ${posText}`;\n// } else if (isIntra) {\n//   taxTypePass = hasCgst && !hasIgst;\n//   taxTypeDetail = `Intra-state (vendor ${vendorSC} = PoS ${posSC}); expected CGST+SGST; PDF CGST=${pdfBill.total_cgst}, IGST=${pdfBill.total_igst}`;\n// } else {\n//   taxTypePass = !hasCgst && hasIgst;\n//   taxTypeDetail = `Inter-state (vendor ${vendorSC} vs PoS ${posSC}); expected IGST; PDF CGST=${pdfBill.total_cgst}, IGST=${pdfBill.total_igst}`;\n// }\n// derivedCheck(41, 'Tax Type Correctness (CGST+SGST vs IGST)', taxTypePass, taxTypeDetail);\n\n// 41. Tax Type Correctness — reuse Check #5's resolved state code, don't re-derive\nconst vendorSC = parseInt(String(pdfBill.vendor_gstin || '').substring(0, 2), 10);\nconst posSC    = parseInt(resolvedPoSCode, 10); // ← was parseInt(posText.substring(0,2)) before\nconst isIntra  = !isNaN(vendorSC) && !isNaN(posSC) && vendorSC === posSC;\nconst hasCgst  = (pdfBill.total_cgst ?? 0) > 0;\nconst hasIgst  = (pdfBill.total_igst ?? 0) > 0;\nlet taxTypePass, taxTypeDetail;\nif (isNaN(vendorSC) || isNaN(posSC)) {\n  taxTypePass = false;\n  taxTypeDetail = `Cannot determine state codes — GSTIN: ${pdfBill.vendor_gstin}, resolved PoS code: ${resolvedPoSCode}`;\n} else if (isIntra) {\n  taxTypePass = hasCgst && !hasIgst;\n  taxTypeDetail = `Intra-state (vendor ${vendorSC} = resolved PoS ${posSC}); expected CGST+SGST; PDF CGST=${pdfBill.total_cgst}, IGST=${pdfBill.total_igst}`;\n} else {\n  taxTypePass = !hasCgst && hasIgst;\n  taxTypeDetail = `Inter-state (vendor ${vendorSC} vs resolved PoS ${posSC}); expected IGST; PDF CGST=${pdfBill.total_cgst}, IGST=${pdfBill.total_igst}`;\n}\nderivedCheck(41, 'Tax Type Correctness (CGST+SGST vs IGST)', taxTypePass, taxTypeDetail);\n\n// 42. Tax Recomputation\nconst taxRecompIssues = [];\n(pdfBill.line_items || []).forEach((li, i) => {\n  const expected = Math.round((Number(li.taxable_value) * Number(li.tax_percent) / 100) * 100) / 100;\n  const actual = Number(li.cgst ?? 0) + Number(li.sgst ?? 0) + Number(li.igst ?? 0) + Number(li.cess ?? 0);\n  if (!isClose(expected, actual))\n    taxRecompIssues.push({ line: i+1, description: li.description, taxable: li.taxable_value, rate_pct: li.tax_percent, expected_tax: expected, actual_tax: actual });\n});\nderivedCheck(42, 'Tax Recomputation (taxable x rate% = line tax)',\n  taxRecompIssues.length === 0, taxRecompIssues.length === 0 ? 'All lines pass' : taxRecompIssues);\n\n// 43. Line Sum = Subtotal\nconst sumOfTaxable = (pdfBill.line_items || []).reduce((acc, li) => acc + Number(li.taxable_value ?? 0), 0);\nderivedCheck(43, 'Line Sum = Subtotal',\n  isClose(sumOfTaxable, pdfBill.subtotal),\n  `Sum=${sumOfTaxable.toFixed(2)}, subtotal=${pdfBill.subtotal}`);\n\n// 44. Arithmetic Integrity\nconst pdfRecomputed = (pdfBill.subtotal ?? 0) - (pdfBill.total_discount ?? 0) + (pdfBill.total_tax ?? 0)\n  + (pdfBill.freight ?? 0) + (pdfBill.other_charges ?? 0) - (pdfBill.round_off ?? 0);\nderivedCheck(44, 'PDF Arithmetic Integrity',\n  isClose(pdfRecomputed, pdfBill.grand_total),\n  `Recomputed=${pdfRecomputed.toFixed(2)}, grand_total=${pdfBill.grand_total}`);\n\n// 45. HSN Tax Rate Consistency\nconst HSN_TAX_MAP = {\n  '3004': [5,12], '3003': [5,12], '2941': [5], '3822': [18],\n  '998211': [18], '998212': [18], '998213': [18], '998214': [18],\n  '998393': [18], '9983': [18], '9954': [18]\n};\nconst hsnIssues = [];\n(pdfBill.line_items || []).forEach((li, i) => {\n  const hsn = String(li.hsn_sac || '');\n  const allowed = HSN_TAX_MAP[hsn] || HSN_TAX_MAP[hsn.substring(0,4)] || null;\n  if (allowed && !allowed.includes(Number(li.tax_percent ?? 0)))\n    hsnIssues.push({ line: i+1, hsn, tax_percent: li.tax_percent, allowed_slabs: allowed });\n});\nderivedCheck(45, 'HSN Tax Rate Consistency',\n  hsnIssues.length === 0, hsnIssues.length === 0 ? 'All pass' : hsnIssues);\n\n// 46. Duplicate Bill Check\nconst dupFound = auditHistory.some(r =>\n  String(r.bill_number || '').trim() === String(pdfBill.bill_number || '').trim() && r.verdict === 'CLEAN'\n);\nderivedCheck(46, 'Duplicate Bill Check',\n  !dupFound,\n  dupFound ? `DUPLICATE: Bill ${pdfBill.bill_number} already has CLEAN record` : `No prior CLEAN record for ${pdfBill.bill_number}`);\n\n// ── CHECK #47 — 3-WAY MATCH ──────────────────────────────────\nif (!poData) {\n  checks.push({ id: 47, label: '3-Way Match (Bill vs PO vs GRN)', type: 'derived',\n    pass: true, warning: 'No PO linked to this bill in Zoho Books — 3-way match skipped',\n    detail: 'bill.purchaseorders[] empty', note: null });\n} else {\n  const poItems   = poData.line_items || [];\n  const billItems = booksBill.line_items || [];\n\n  const totalQtyReceived = poItems.reduce((s, l) => s + Number(l.quantity_received ?? 0), 0);\n  const isService = totalQtyReceived === 0;\n  const issues = [];\n  const matchResults = [];\n\n  billItems.forEach((b, i) => {\n    // Match PO line by item_id first, then by position\n   const poLi = poItems.find(p => p.item_id && p.item_id === b.item_id);\n\nif (!poLi) {\n  const message = b.purchaseorder_id \n    ? `Item is linked to a PO (purchaseorder_id present) but no matching line item found in PO data — possible item_id mismatch`\n    : `Item added to bill WITHOUT a PO — no purchaseorder_id`;\n\n  issues.push({ line: i+1, issue: message, item: b.name });\n  matchResults.push({\n    line: i+1, item: b.name,\n    has_po: !!b.purchaseorder_id,\n    qty_match: null, rate_match: null,\n    bill_qty: b.quantity, po_qty: null,\n    bill_rate: b.rate, po_rate: null,\n    grn_check: null\n  });\n  return;\n}\n\n    const qtyMatch  = Number(b.quantity) === Number(poLi.quantity);\n    const rateMatch = isClose(Number(b.rate), Number(poLi.rate));\n\n    if (!qtyMatch)\n      issues.push({ line: i+1, issue: `Qty mismatch: bill=${b.quantity}, PO=${poLi.quantity}`, item: b.name });\n    if (!rateMatch)\n      issues.push({ line: i+1, issue: `Rate mismatch: bill=${b.rate}, PO=${poLi.rate}`, item: b.name });\n\n    // GRN check — only for physical goods\n    let grnCheck = null;\n    if (!isService) {\n      const qtyReceived = Number(poLi.quantity_received ?? 0);\n      grnCheck = { qty_received: qtyReceived, qty_billed: Number(b.quantity), overbilling: Number(b.quantity) > qtyReceived };\n      if (grnCheck.overbilling)\n        issues.push({ line: i+1, issue: `Overbilling: billed=${b.quantity} > received=${qtyReceived}`, item: b.name });\n    }\n\n    matchResults.push({\n      line: i+1, item: b.name,\n      has_po: !!b.purchaseorder_id,\n      qty_match: qtyMatch, rate_match: rateMatch,\n      bill_qty: b.quantity, po_qty: poLi.quantity,\n      bill_rate: b.rate, po_rate: poLi.rate,\n      grn_check: grnCheck\n    });\n  });\n\n  checks.push({\n    id: 47,\n    label: isService ? '3-Way Match — Bill vs PO (service bill, GRN N/A)' : '3-Way Match — Bill vs PO vs GRN',\n    type: 'derived',\n    pass: issues.length === 0,\n    detail: { po_number: poData.purchaseorder_number, po_status: poData.status, is_service_bill: isService, issues, line_results: matchResults },\n    note: isService ? 'quantity_received=0 on all PO lines — service bill, GRN skipped' : 'Physical goods — overbilling checked'\n  });\n}\n\n// Evidence availability overrides: an absent supplier document can never verify a field.\nconst FIELD_LABELS = [\"Vendor Name\",\"Vendor GSTIN\",\"Vendor PAN\",\"Vendor State\",\"Place of Supply\",\"Bill Number\",\"Bill Date\",\"Due Date\",\"PO Reference\",\"Reverse Charge (RCM)\",\"Currency\",\"Exchange Rate\",\"Item Code\",\"Description\",\"HSN / SAC\",\"Quantity\",\"Unit of Measure\",\"Unit Rate\",\"Item Value\",\"Discount\",\"Taxable Value\",\"Tax Percentage\",\"CGST\",\"SGST / UTGST\",\"IGST\",\"Cess\",\"Line Total\",\"Subtotal\",\"Total Discount\",\"Total CGST\",\"Total SGST / UTGST\",\"Total IGST\",\"Total Cess\",\"Total Tax\",\"Freight / Shipping\",\"Other Charges\",\"TDS / TCS\",\"Round Off\",\"Grand Total\",\"GSTIN Format + Checksum Validity\",\"Tax Type Correctness\",\"Tax Recomputation\",\"Line Sum = Subtotal\",\"PDF Arithmetic Integrity\",\"HSN Tax Rate Consistency\",\"Duplicate Bill Check\",\"3-Way Match\"];\nconst noSource = ['attachment_missing','vendor_bill_missing'].includes(pdfBill.source_status) || ['payment_receipt','other'].includes(pdfBill.document_type);\nconst noLines = !Array.isArray(pdfBill.line_items) || pdfBill.line_items.length === 0 || pdfBill.line_items_missing === true;\nconst summaryError = noSource ? (pdfBill.source_status === 'attachment_missing' ? 'Attachment missing' : 'Vendor / supplier bill missing') : (noLines ? 'Line items missing' : null);\nfunction failUnverified(c, reason) { c.pass=false;c.verification_status='unverified';c.detail=reason;c.note=reason;delete c.warning; }\nif (noSource) {\n for (const c of checks) failUnverified(c, summaryError + ' — no supplier document was available to verify this field');\n for (let id=1;id<=47;id++) {\n  if (!checks.some(c=>c.id===id)) checks.push({id,label:FIELD_LABELS[id-1],type:'evidence',pdfVal:null,booksVal:null,pass:false,verification_status:'unverified',detail:summaryError+' — nothing verified'});\n }\n checks.push({id:'source_document',label:summaryError,type:'evidence',pdfVal:null,booksVal:null,pass:false,verification_status:'unverified',detail:summaryError});\n lineItemAnalysis=[{issue:summaryError+' — all line-item fields unverified'}];\n} else if (noLines) {\n for (const c of checks) if(c.id==='13-27_count' || [42,43,45,47].includes(c.id)) failUnverified(c,'Line items missing — check cannot be verified');\n for(let id=13;id<=27;id++) checks.push({id,label:FIELD_LABELS[id-1],type:'evidence',pdfVal:null,booksVal:null,pass:false,verification_status:'unverified',detail:'Line items missing — field cannot be verified'});\n lineItemAnalysis=[{issue:'Line items missing',unverified_fields:FIELD_LABELS.slice(12,27)}];\n}\n// ── OUTPUT ───────────────────────────────────────────────────\nconst failedChecks = checks.filter(c => !c.pass);\nconst warnChecks   = checks.filter(c => c.warning);\nconst infoChecks   = checks.filter(c => c.type === 'info');\n\nreturn [{\n  json: {\n    bill_number:         booksBill.bill_number,\n    bill_id: booksBill.bill_id,\n    summary_error: summaryError,\n    source_status: noSource ? (pdfBill.source_status || 'vendor_bill_missing') : (noLines ? 'line_items_missing' : 'available'),\n    verified_fields_count: noSource ? 0 : checks.filter(c=>c.pass).length,\n    verdict:             failedChecks.length === 0 ? 'CLEAN' : 'FLAGGED',\n    total_checks:        checks.length,\n    failed_checks_count: failedChecks.length,\n    warning_count:       warnChecks.length,\n    failed_checks:       failedChecks,\n    warnings:            warnChecks,\n    info:                infoChecks,\n    all_checks:          checks,\n    line_item_analysis:  lineItemAnalysis\n  }\n}];"
+      }
+    },
+    {
+      "id": "dec92034-f3d3-483b-9b2c-3b1f72a4c350",
+      "name": "MCP Client6",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1,
+      "onError": "continueErrorOutput",
+      "position": [
+        2064,
+        2512
+      ],
+      "parameters": {
+        "endpointUrl": "https://YOUR-ZOHO-MCP-ENDPOINT/mcp/YOUR_KEY/message",
+        "tool": {
+          "__rl": true,
+          "value": "ZohoBooks_add_bill_comment",
+          "mode": "list",
+          "cachedResultName": "ZohoBooks_add_bill_comment"
+        },
+        "parameters": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "body": "={{ (() => {\nconst a=$('matchenginefixed3').item.json;\nconst head=(a.summary_error ? a.summary_error+'\\n\\n' : '')+'Audit Result: '+a.verdict+'\\nFailed Checks: '+a.failed_checks_count+'/'+a.total_checks+'\\n\\n';\nconst detailed=head+a.failed_checks.map(c=>c.label+'\\nPDF: '+(c.pdfVal??'-')+' | Books: '+(c.booksVal??'-')+(c.detail?'\\n'+(typeof c.detail==='string'?c.detail:JSON.stringify(c.detail)):'')).join('\\n\\n');\nconst compact=head+(a.verified_fields_count===0?'Nothing verified against a vendor / supplier bill.\\n\\n':'')+'Failed / unverified fields:\\n'+a.failed_checks.map(c=>c.label).join('; ');\nreturn {description:(detailed.length<2000?detailed:compact).slice(0,1990)};\n})() }}",
+            "path_variables": "={\n  \"bill_id\": \"{{ $('Normalise Input1').item.json.bill_id }}\"\n}",
+            "query_params": "{\n  \"organization_id\": \"YOUR_ORG_ID\"\n}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "body",
+              "displayName": "body",
+              "defaultMatch": false,
+              "required": true,
+              "display": true,
+              "type": "object",
+              "defaultValue": "{\n  \"description\": \"string\"\n}",
+              "removed": false
+            },
+            {
+              "id": "path_variables",
+              "displayName": "path_variables",
+              "defaultMatch": false,
+              "required": true,
+              "display": true,
+              "type": "object",
+              "defaultValue": "{\n  \"bill_id\": \"string\"\n}",
+              "removed": false
+            },
+            {
+              "id": "query_params",
+              "displayName": "query_params",
+              "defaultMatch": false,
+              "required": true,
+              "display": true,
+              "type": "object",
+              "defaultValue": "{\n  \"organization_id\": \"string\"\n}",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "238952e5-3fb5-437a-ba38-77b3c4627a82",
+      "name": "HTTP Request — Download PDF6",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "onError": "continueErrorOutput",
+      "position": [
+        2272,
+        2896
+      ],
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://www.zohoapis.com/books/v3/bill/{{ $('Normalise Input1').item.json.bill_id }}/customfields?organization_id=YOUR_ORG_ID",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Zoho-oauthtoken {{ $json.token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"custom_fields\": [\n    {\n      \"customfield_id\": \"RECORD_ID\",\n      \"value\": {{ $('matchenginefixed3').item.json.failed_checks_count }}\n    }\n  ]\n}",
+        "options": {}
+      }
+    },
+    {
+      "id": "d1587449-2efa-4abb-85ce-1c0ad72bb387",
+      "name": "Get row(s)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2064,
+        2896
+      ],
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "YOUR_DATA_TABLE_ID",
+          "mode": "list",
+          "cachedResultName": "Tokens"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyValue": "9"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "fdbb230a-9e59-4355-b845-2f1b074b2213",
+      "name": "If2",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2080,
+        3264
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "f5158b51-e25f-4d30-a33e-05af1229f15b",
+              "leftValue": "={{ $('matchenginefixed3').item.json.failed_checks_count }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6140a722-5130-479d-8d14-74901873da56",
+      "name": "Wait",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2512,
+        2912
+      ],
+      "parameters": {
+        "amount": 10
+      }
+    },
+    {
+      "id": "7ed6e023-772b-4861-ac46-8902aa7ec8ce",
+      "name": "Wait4",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2752,
+        3264
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "1165d047-21f9-4e01-8806-370fb82e49a0",
+      "name": "Cliq — Workflow Complete Notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "alwaysOutputData": false,
+      "retryOnFail": false,
+      "onError": "continueErrorOutput",
+      "position": [
+        2512,
+        3248
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://cliq.zoho.com/company/YOUR_CLIQ_COMPANY_ID/api/v2/channelsbyname/YOUR_CHANNEL/message",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Zoho-oauthtoken {{ $json.token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\nJSON.stringify({\n  \"text\": \"🚨 \" + $('matchenginefixed3').item.json.bill_number,\n  \"card\": {\n    \"title\": \"🚨 \" + $('matchenginefixed3').item.json.bill_number,\n    \"theme\": \"modern-inline\"\n  },\n  \"slides\": [\n    {\n      \"type\": \"label\",\n      \"data\": [\n        { \"label\": \"Bill Number\", \"value\": $('matchenginefixed3').item.json.bill_number },\n        { \"label\": \"Error Count\", \"value\": String($('matchenginefixed3').item.json.failed_checks_count) },\n        { \"label\": \"Failed Checks\", \"value\": $('matchenginefixed3').item.json.failed_checks.map(c => c.label).join(\", \") }\n      ]\n    }\n  ],\n  \"buttons\": [\n    {\n      \"label\": \"+ Open in Books\",\n      \"type\": \"+\",\n      \"action\": {\n        \"type\": \"open.url\",\n        \"data\": {\n          \"web\": \"https://books.zoho.com/app/YOUR_ORG_ID#/bills/\" + $('Get Bill — For Audit Compare1').item.json.content[0].text.bill.bill_id\n        }\n      }\n    }\n  ]\n})\n}}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "94ad09af-7ee6-4ccb-a04f-6e8211b4a284",
+      "name": "Get row(s)4",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2304,
+        3248
+      ],
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "YOUR_DATA_TABLE_ID",
+          "mode": "list",
+          "cachedResultName": "Tokens"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyValue": "8"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "0d8bcc39-a306-44b3-8c7b-5fccaa747918",
+      "name": "Extract FileUpload ID1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -4096,
+        4256
+      ],
+      "parameters": {
+        "jsCode": "const response = items[0].json;\n\nlet container = response.structuredContent?.data \n  || response.content?.[0]?.text \n  || response;\n\n// Agar string hai to parse karo\nif (typeof container === 'string') {\n  try {\n    container = JSON.parse(container);\n  } catch (e) {\n    container = {};\n  }\n}\n\n// Yahan extra .bill nikalna hai — asli bill data ek level neeche hai\nconst bill = container.bill || container;\n\nconst customFields = bill.custom_fields || [];\nconst fileUploadField = customFields.find(f => f.api_name === 'cf_fileupload_id');\n\nconst cf_fileupload_id = \n  fileUploadField?.value \n  || bill.custom_field_hash?.cf_fileupload_id_unformatted \n  || bill.cf_fileupload_id \n  || null;\n\nreturn [{\n  json: {\n    ...$('Normalise Input1').item.json,\n    cf_fileupload_id,\n    bill_number: bill.bill_number || $('Normalise Input1').item.json.bill_number\n  }\n}];"
+      }
+    },
+    {
+      "id": "95f04516-e86f-4b89-b716-e83af63872ce",
+      "name": "Get Bill — For FileUpload1",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1,
+      "onError": "continueErrorOutput",
+      "position": [
+        -4320,
+        4576
+      ],
+      "parameters": {
+        "endpointUrl": "https://YOUR-ZOHO-MCP-ENDPOINT/mcp/YOUR_KEY/message",
+        "tool": {
+          "__rl": true,
+          "value": "ZohoBooks_get_bill",
+          "mode": "list",
+          "cachedResultName": "ZohoBooks_get_bill"
+        },
+        "parameters": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query_params": "{\n  \"organization_id\": \"YOUR_ORG_ID\"\n}",
+            "path_variables": "={\n  \"bill_id\": \"{{ $('Normalise Input1').item.json.bill_id }}\"\n}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "path_variables",
+              "displayName": "path_variables",
+              "defaultMatch": false,
+              "required": true,
+              "display": true,
+              "type": "object",
+              "defaultValue": "{\n  \"bill_id\": \"string\"\n}",
+              "removed": false
+            },
+            {
+              "id": "query_params",
+              "displayName": "query_params",
+              "defaultMatch": false,
+              "required": true,
+              "display": true,
+              "type": "object",
+              "defaultValue": "{\n  \"organization_id\": \"string\"\n}",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d84a0552-2a23-42f9-b253-cee415667e2c",
+      "name": "Get Bill — For Audit Compare1 (raw)",
+      "type": "@n8n/n8n-nodes-langchain.mcpClient",
+      "typeVersion": 1,
+      "onError": "continueErrorOutput",
+      "position": [
+        784,
+        3856
+      ],
+      "parameters": {
+        "endpointUrl": "https://YOUR-ZOHO-MCP-ENDPOINT/mcp/YOUR_KEY/message",
+        "tool": {
+          "__rl": true,
+          "value": "ZohoBooks_get_bill",
+          "mode": "list",
+          "cachedResultName": "ZohoBooks_get_bill"
+        },
+        "parameters": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "path_variables": "={ \"bill_id\": \"{{ $('Normalise Input1').item.json.bill_id }}\" }",
+            "query_params": "={ \"organization_id\": \"{{ $('Normalise Input1').item.json.organization_id }}\" }"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "path_variables",
+              "displayName": "path_variables",
+              "defaultMatch": false,
+              "required": true,
+              "display": true,
+              "type": "object",
+              "defaultValue": "{\n  \"bill_id\": \"string\"\n}",
+              "removed": false
+            },
+            {
+              "id": "query_params",
+              "displayName": "query_params",
+              "defaultMatch": false,
+              "required": true,
+              "display": true,
+              "type": "object",
+              "defaultValue": "{\n  \"organization_id\": \"string\"\n}",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "1a378bfc-600d-41e7-9fc9-3c196e25f013",
+      "name": "Check FileUpload ID Exists1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -3872,
+        4256
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "4344437a-bd2e-41da-b1ca-8104e3729461",
+              "leftValue": "={{ $json.cf_fileupload_id }}",
+              "rightValue": "CONTINUE",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a43a6a83-8f17-4db6-b377-2ab0f58403f6",
+      "name": "If3",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -2736,
+        4240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "cacd9721-f463-4e4c-b2c1-ff2b5d84e6c4",
+              "leftValue": "={{ $json.text.trim().length }}",
+              "rightValue": 20,
+              "operator": {
+                "type": "number",
+                "operation": "lte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "1e6122ed-3b11-4a5e-ab73-c6cd6dbca0f2",
+      "name": "Normalize Extracted Text1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2288,
+        4256
+      ],
+      "parameters": {
+        "jsCode": "// Dono possible sources check karo\nconst text = $json.text || $json.extractedText || '';\n\nreturn [{\n  json: {\n    text: text\n  }\n}];"
+      }
+    },
+    {
+      "id": "705d11c5-5e92-4d6f-b5f6-043f1c1c72dc",
+      "name": "Merge1",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -2912,
+        4240
+      ],
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      }
+    },
+    {
+      "id": "c40e720a-1d07-479d-a24e-f94805147468",
+      "name": "dedup1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -4544,
+        4576
+      ],
+      "parameters": {
+        "jsCode": "const fileId = String($json.bill_id || \"\");\n\nconst now = Date.now();\nconst staticData = $getWorkflowStaticData(\"global\");\nif (!staticData.recentFiles) staticData.recentFiles = {};\n\nfor (const key of Object.keys(staticData.recentFiles)) {\n  if (now - staticData.recentFiles[key] > 600000) delete staticData.recentFiles[key];\n}\n\nif (!fileId) return $input.all();\n\nif (staticData.recentFiles[fileId]) {\n  console.log(`Duplicate blocked (dedup): ${fileId}`);\n  return [];\n}\n\nstaticData.recentFiles[fileId] = now;\nreturn $input.all();"
+      }
+    },
+    {
+      "id": "6c2a002d-10bc-4d69-b75a-f642e301aaae",
+      "name": "Split PO IDs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1152,
+        3424
+      ],
+      "parameters": {
+        "jsCode": "const bill = $('Get Bill — For Audit Compare1').item.json.content?.[0]?.text?.bill;\nconst billId = $('Normalise Input1').first().json.bill_id;\n\nif (!bill) {\n  throw new Error(`Cannot split PO IDs: no bill data from Zoho Books for bill_id ${billId}`);\n}\n\nlet ids = [];\nif (Array.isArray(bill.purchaseorders) && bill.purchaseorders.length) {\n  ids = bill.purchaseorders.map(po => po.purchaseorder_id).filter(Boolean);\n}\nif (!ids.length && Array.isArray(bill.purchaseorder_ids)) {\n  ids = bill.purchaseorder_ids.filter(Boolean);\n}\n\nif (ids.length === 0) {\n  return [{ json: { purchaseorder_id: null } }];\n}\n\nreturn ids.map(id => ({ json: { purchaseorder_id: id } }));"
+      }
+    },
+    {
+      "id": "22636700-cb31-4858-9969-89a671b5aa92",
+      "name": "Wait2",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        -4992,
+        4576
+      ],
+      "parameters": {
+        "amount": "={{ Math.floor(Math.random() * 55) + 5 }}"
+      }
+    },
+    {
+      "id": "12746f47-98ea-40be-bea9-17bbf5d4e80c",
+      "name": "Track Retry Count (FileUpload)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -4096,
+        4592
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map((item) => {\n  const count = (item.json._mcpRetryCount || 0) + 1;\n  return { json: { ...item.json, _mcpRetryCount: count } };\n});"
+      }
+    },
+    {
+      "id": "f2cae270-1087-4330-9171-b0128eae1b19",
+      "name": "Check Retry Limit (FileUpload)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -3872,
+        4592
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "mcp-retry-1",
+              "leftValue": "={{ $json._mcpRetryCount }}",
+              "rightValue": 3,
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5b4250d6-a023-48e8-a642-2c4894f19f70",
+      "name": "Wait (FileUpload Retry)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        -3504,
+        4576
+      ],
+      "parameters": {
+        "amount": 45
+      }
+    },
+    {
+      "id": "57bf3357-ec5f-4b36-80d5-b2b358a5d646",
+      "name": "Stop - FileUpload MCP Retry Limit Exceeded",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        -3664,
+        4608
+      ],
+      "parameters": {
+        "errorMessage": "=MCP node \"Get Bill — For FileUpload1\" failed {{ $json._mcpRetryCount }}x (bill {{ $('Normalise Input1').first().json.bill_id }}) -- aborting after retry limit."
+      }
+    },
+    {
+      "id": "7033bcba-fee7-4e71-aaff-9b0c77c1002f",
+      "name": "Track Retry Count (Audit Compare)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1184,
+        3984
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map((item) => {\n  const count = (item.json._mcpRetryCount || 0) + 1;\n  return { json: { ...item.json, _mcpRetryCount: count } };\n});"
+      }
+    },
+    {
+      "id": "45e98e3c-bd40-4584-9952-06d35a8b8dd1",
+      "name": "Check Retry Limit (Audit Compare)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1408,
+        3984
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "mcp-retry-2",
+              "leftValue": "={{ $json._mcpRetryCount }}",
+              "rightValue": 3,
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d9d38983-4444-4be3-a960-fed0b880c5c2",
+      "name": "Wait (Audit Compare Retry)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1632,
+        4096
+      ],
+      "parameters": {
+        "amount": 45
+      }
+    },
+    {
+      "id": "9acafd43-1a9f-4c6d-b86d-1233f8e8513e",
+      "name": "Stop - Audit Compare MCP Retry Limit Exceeded",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1792,
+        4000
+      ],
+      "parameters": {
+        "errorMessage": "=MCP node \"Get Bill — For Audit Compare1\" failed {{ $json._mcpRetryCount }}x (bill {{ $('Normalise Input1').first().json.bill_id }}) -- aborting after retry limit."
+      }
+    },
+    {
+      "id": "ef4113ec-ca83-4521-8063-9955db1e7cda",
+      "name": "Track Retry Count (Get PO)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        3632
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map((item) => {\n  const count = (item.json._mcpRetryCount || 0) + 1;\n  return { json: { ...item.json, _mcpRetryCount: count } };\n});"
+      }
+    },
+    {
+      "id": "d7d1ac96-4aaa-4108-87dd-2bf32a818fda",
+      "name": "Check Retry Limit (Get PO)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1984,
+        3632
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "mcp-retry-3",
+              "leftValue": "={{ $json._mcpRetryCount }}",
+              "rightValue": 3,
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "01c76e3b-9021-4644-976c-cde8e314d3d2",
+      "name": "Wait (Get PO Retry)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2208,
+        3728
+      ],
+      "parameters": {
+        "amount": 45
+      }
+    },
+    {
+      "id": "1cb06918-4f38-47da-9c90-16d36e98d0e1",
+      "name": "Stop - Get PO MCP Retry Limit Exceeded",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2416,
+        3648
+      ],
+      "parameters": {
+        "errorMessage": "=MCP node \"MCP Client2\" failed {{ $json._mcpRetryCount }}x (bill {{ $('Normalise Input1').first().json.bill_id }}) -- aborting after retry limit."
+      }
+    },
+    {
+      "id": "55b375d9-56d0-4656-9931-edd3aca48e7c",
+      "name": "Track Retry Count (Add Bill Comment)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2288,
+        2528
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map((item) => {\n  const count = (item.json._mcpRetryCount || 0) + 1;\n  return { json: { ...item.json, _mcpRetryCount: count } };\n});"
+      }
+    },
+    {
+      "id": "dbc1d551-6152-4ad5-ba6f-80bac6c146fe",
+      "name": "Check Retry Limit (Add Bill Comment)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2496,
+        2528
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "mcp-retry-4",
+              "leftValue": "={{ $json._mcpRetryCount }}",
+              "rightValue": 3,
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fa59e14d-dc0f-435d-94bf-ad23b482ceee",
+      "name": "Wait (Add Bill Comment Retry)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2704,
+        2640
+      ],
+      "parameters": {
+        "amount": 45
+      }
+    },
+    {
+      "id": "8517e51f-5a44-4976-a1fa-487a53193a86",
+      "name": "Stop - Add Bill Comment MCP Retry Limit Exceeded",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2944,
+        2544
+      ],
+      "parameters": {
+        "errorMessage": "=MCP node \"MCP Client6\" failed {{ $json._mcpRetryCount }}x (bill {{ $('Normalise Input1').first().json.bill_id }}) -- aborting after retry limit."
+      }
+    },
+    {
+      "id": "1237e072-3761-4285-900f-ddc867020ae7",
+      "name": "AI Agent - Retry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        80,
+        4368
+      ],
+      "parameters": {
+        "jsCode": "const MAX_RETRIES=3;const base=$('Prepare Pass').last();\nreturn $input.all().map((it,idx)=>{\n const e=it.json.error || it.json;\n const details=[e.message,e.description,e.cause?.message,e.httpCode,e.statusCode,typeof e==='string'?e:null].filter(Boolean).join(' | ') || JSON.stringify(e);\n const permanent=/413|30\\s*MB|image.*(exceed|too large)|request entity too large|payload too large|IMAGE_SIZE_LIMIT|Your request is invalid or could not be processed/i.test(details);\n const attempt=Number(base.json.__ai_retry || 0)+1;\n if(permanent || attempt>MAX_RETRIES)return {json:{__ai_give_up:true,__ai_error:'AI Agent '+(permanent?'non-retryable provider request error (no retry; see OpenAI Chat Model for provider details)':'failed after '+MAX_RETRIES+' retries')+': '+details},pairedItem:{item:idx}};\n return {json:{...base.json,__ai_retry:attempt,__ai_give_up:false},binary:base.binary,pairedItem:{item:idx}};\n});"
+      }
+    },
+    {
+      "id": "293fb765-021d-4c3a-9994-7992ea89e809",
+      "name": "AI Agent - Wait 30s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        496,
+        4464
+      ],
+      "parameters": {
+        "amount": 30
+      }
+    },
+    {
+      "id": "dc41f7bf-94b3-4103-91a4-3a07cfa53f2f",
+      "name": "AI Agent - Retries Exhausted?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        304,
+        4368
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.__ai_give_up }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "dcd7ab49-dc40-418c-894c-72a021a6e8d5",
+      "name": "AI Agent - Stop and Error",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        672,
+        4352
+      ],
+      "parameters": {
+        "errorMessage": "={{ $json.__ai_error }}"
+      }
+    },
+    {
+      "id": "2fe4d1ed-ea27-4b6f-a17f-d050f206cec1",
+      "name": "HTTP Request — Download PDF5 - Retry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3088,
+        4576
+      ],
+      "parameters": {
+        "jsCode": "// Error output of \"HTTP Request — Download PDF5\". Restore the original input (json AND binary) and count the attempt.\n// Once it has failed 3 retries it flags __give_up and the IF after this node sends it to Stop and Error.\nconst MAX_RETRIES = 3;\nconst NODE = \"HTTP Request — Download PDF5\";\nconst PARENTS = [\"Get row(s) — OAuth Token1\"];\nlet src = null;\nfor (const nm of PARENTS) { try { const a = $(nm).all(); if (a && a.length) { src = a; break; } } catch (e) {} }\nconst out = [];\n$input.all().forEach((it, idx) => {\n  let j = { ...it.json };\n  const err = (j.error && (j.error.message || (typeof j.error === 'string' ? j.error : JSON.stringify(j.error)))) || 'unknown error';\n  delete j.error;\n  const base = src ? (src[idx] || src[0]) : null;\n  if (Object.keys(j).filter(k => k !== '__retry' && k !== '__give_up').length === 0 && base) j = { ...base.json };\n  const attempt = (Number(j.__retry) || 0) + 1;\n  if (attempt > MAX_RETRIES) {\n    out.push({ json: { __give_up: true, __error: 'Node \"' + NODE + '\" still failing after ' + MAX_RETRIES + ' retries (30 s apart): ' + err + ' | input: ' + JSON.stringify(j).slice(0, 300) }, pairedItem: { item: idx } });\n    return;\n  }\n  j.__retry = attempt;\n  j.__give_up = false;\n  const item = { json: j, pairedItem: { item: idx } };\n  const bin = (it.binary && Object.keys(it.binary).length) ? it.binary : (base ? base.binary : undefined);\n  if (bin) item.binary = bin;\n  out.push(item);\n});\nreturn out;\n"
+      }
+    },
+    {
+      "id": "e23fe318-13fd-4fbf-acc5-9736a99efefc",
+      "name": "HTTP Request — Download PDF5 - Retries Exhausted?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -2864,
+        4576
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.__give_up }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "97d6ecd6-134d-4e27-b8d0-561cde9e2cf6",
+      "name": "HTTP Request — Download PDF5 - Stop and Error",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        -2448,
+        4560
+      ],
+      "parameters": {
+        "errorMessage": "={{ $json.__error }}"
+      }
+    },
+    {
+      "id": "5a3f08b1-4d8a-401b-b631-28e7e18708dc",
+      "name": "HTTP Request — Download PDF5 - Wait 30s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        -2624,
+        4592
+      ],
+      "parameters": {
+        "amount": 30
+      }
+    },
+    {
+      "id": "ac6a63f2-5f10-483b-9d42-cfe3585549ed",
+      "name": "Get Bill — For Audit Compare1",
+      "notes": "Normalises the Zoho MCP get_bill response. Handles text.bill, text.data.bill, JSON-string text and structuredContent; throws a clear error on Zoho errors / missing bill.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        992,
+        3424
+      ],
+      "parameters": {
+        "jsCode": "const billId = $('Normalise Input1').first().json.bill_id;\nconst out = [];\n\nfor (const [i, item] of $input.all().entries()) {\n  const j = item.json || {};\n  let t = j.content?.[0]?.text ?? j.structuredContent?.data ?? j.structuredContent ?? j;\n\n  if (typeof t === 'string') {\n    try { t = JSON.parse(t); }\n    catch (e) { throw new Error(`Zoho Books MCP returned non-JSON text for bill ${billId}: ${t.slice(0, 200)}`); }\n  }\n\n  // Zoho wraps in {code, message, bill} and sometimes one more level in {data:{...}}\n  const root = (t && t.bill === undefined && t.data) ? t.data : t;\n\n  if (root && root.code !== undefined && Number(root.code) !== 0) {\n    throw new Error(`Zoho Books get_bill failed for bill ${billId}: code=${root.code}, message=${root.message || 'unknown'}`);\n  }\n  if (!root || !root.bill || typeof root.bill !== 'object') {\n    throw new Error(`Zoho Books returned no 'bill' object for bill_id ${billId}. Response keys: ${Object.keys(root || {}).join(', ') || 'none'}`);\n  }\n\n  out.push({\n    json: { ...j, content: [{ type: 'text', text: { bill: root.bill } }] },\n    pairedItem: { item: i }\n  });\n}\n\nreturn out;"
+      }
+    },
+    {
+      "id": "21e8730a-a501-40d8-bf49-1de959d9b105",
+      "name": "Attach PDF For Render",
+      "notes": "Re-attaches the downloaded PDF binary (lost in Normalize Extracted Text1) so it can be rendered to page images.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2096,
+        4256
+      ],
+      "parameters": {
+        "jsCode": "const textItem = $input.first().json;\nconst dl = $('HTTP Request — Download PDF5').first();\n\nif (!dl || !dl.binary || !dl.binary.data) {\n  const id = $('Normalise Input1').first().json.bill_id;\n  throw new Error(`PDF file missing for bill ${id}: the Zoho WorkDrive download returned no file, so the bill cannot be extracted.`);\n}\n\nreturn [{ json: { text: textItem.text || '' }, binary: { data: dl.binary.data } }];"
+      }
+    },
+    {
+      "id": "403dd604-8a17-4168-89f7-1537d181be08",
+      "name": "Render PDF Pages",
+      "notes": "Shared /render-page service (also used by other workflows). On failure the flow continues text-only.",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput",
+      "position": [
+        -1920,
+        4256
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOUR-RENDER-SERVICE-HOST/render-page",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "dpi",
+              "value": "={{ [200,150,120,100][$json.render_attempt || 0] || 100 }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 90000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "YOUR httpHeaderAuth credential"
+        }
+      }
+    },
+    {
+      "id": "ad92fe67-ee70-4ab8-b666-4786546eaee7",
+      "name": "Build Form + Page Images",
+      "notes": "Creates the empty extraction form and attaches page images as binary (first 3 + last 3 pages if long).",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -672,
+        4272
+      ],
+      "parameters": {
+        "jsCode": "const MAX_PASSES=3;\nconst FIELDS = ['document_type','payment_due_days','bill_type','extraction_confidence','vendor_name','vendor_gstin','vendor_pan','vendor_address','vendor_state','place_of_supply','place_of_supply_source','bill_number','bill_date','due_date','po_reference','reverse_charge','currency','exchange_rate','line_items','subtotal','total_discount','total_cgst','total_sgst','total_igst','total_cess','total_tax','freight','other_charges','tds_tcs','round_off','grand_total'];\nconst ni=$('Normalise Input1').first().json;\nconst text=String($('Attach PDF For Render').first().json.text || '');\nconst items=$input.all();\nlet origs=[];try{origs=$('Needs Compression?').all(0);}catch(e){}\n\n// Collect pages. If compression failed the item has no binary: re-use the ORIGINAL page (binary reference) via pairedItem.\nconst pages=[];\nfor(let i=0;i<items.length;i++){\n const it=items[i];\n const pi=Array.isArray(it.pairedItem)?it.pairedItem[0]?.item:it.pairedItem?.item;\n let pageNo=it.json.page_number;let buf=null;let ref=null;let mime='image/png';let size=0;\n if(it.binary&&it.binary.data){\n  buf=await this.helpers.getBinaryDataBuffer(i,'data');mime=it.binary.data.mimeType||mime;size=buf.length;\n }else if(pi!==undefined&&origs[pi]&&origs[pi].binary&&origs[pi].binary.data){\n  const b=origs[pi].binary.data;pageNo=pageNo||origs[pi].json.page_number;mime=b.mimeType||mime;ref=b;\n  size=Number(b.bytes)||(b.data&&b.id===undefined?Math.floor(String(b.data).length*0.75):0);\n }\n if(!pageNo)continue;\n if(!buf&&!ref)throw new Error('Page '+pageNo+' has no image data (compression failed and the original page could not be recovered)');\n pages.push({n:Number(pageNo),buf,ref,mime,size});\n}\npages.sort((a,b)=>a.n-b.n);\n\nconst binary={};const batches=[];let batch=[];let bytes=0;let total=0;const LIMIT=12*1024*1024;const MAX_PAGES_PER_BATCH=2;\nfor(const p of pages){\n if(p.size>LIMIT)throw new Error('IMAGE_SIZE_LIMIT: page '+p.n+' exceeds 12 MiB');\n const ext=p.mime==='image/jpeg'?'jpg':'png';const key='page_'+p.n;\n binary[key]=p.ref?{...p.ref,fileName:key+'.'+ext}:await this.helpers.prepareBinaryData(p.buf,key+'.'+ext,p.mime);\n if(batch.length && (bytes+p.size>LIMIT || batch.length>=MAX_PAGES_PER_BATCH)){batches.push(batch);batch=[];bytes=0;}\n batch.push(key);bytes+=p.size;total+=p.size;\n}\nif(batch.length)batches.push(batch);\nif(!batches.length)batches.push([]);\nconst first=items[0]?items[0].json:{};\nif(text.trim().length<=20 && !Object.keys(binary).length)throw new Error('No readable text or page images: '+(first.render_error || 'unknown'));\nconst form={};FIELDS.forEach(k=>form[k]=null);\nreturn [{json:{text,form,field_status:{},fields:FIELDS,pass:0,max_passes:MAX_PASSES,image_batches:batches,batch_index:0,pages_attached:Object.keys(binary).length,page_count:first.page_count || Object.keys(binary).length,image_bytes_total:total,render_error:first.render_error || null,bill_id:ni.bill_id,bill_number:ni.bill_number},binary}];"
+      }
+    },
+    {
+      "id": "40df071b-f80e-4270-9148-9703fe170617",
+      "name": "Prepare Pass",
+      "notes": "Entry of every extraction pass (first pass and loop-backs). Computes the open fields and keeps the page images attached.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -464,
+        4272
+      ],
+      "parameters": {
+        "jsCode": "const s=$input.first().json;\nconst isFilled=v=>v!==null&&v!==undefined&&v!==''&&!(Array.isArray(v)&&!v.length);\nconst nb=s.image_batches.length;\nconst nf=s.not_found_in||{};\nconst resolved=k=>(nf[k]||[]).length>=nb;\nconst open=s.fields.filter(k=>!isFilled(s.form[k])&&!resolved(k));\nconst fs={};\nfor(const k of Object.keys(nf)){if(!isFilled(s.form[k])&&nf[k].length)fs[k]='not found on image batch '+nf[k].map(i=>i+1).sort((a,b)=>a-b).join(',')+' of '+nb+(resolved(k)?' (absent everywhere)':' (not yet checked on all batches)');}\nconst keys=s.image_batches[s.batch_index] || [];const all=$('Build Form + Page Images').first().binary || {};const binary={};\nfor(const k of keys){if(!all[k])throw new Error('Missing image '+k);binary[k]=all[k];}\nreturn [{json:{...s,sweep:s.sweep||0,max_sweeps:s.max_sweeps||5,verifying:!!s.verifying,sweep_changes:s.sweep_changes||0,retries:s.retries||0,total_calls:s.total_calls||0,not_found_in:nf,sweep_flags:s.sweep_flags||{},field_status:fs,open_fields:open,pages_attached:keys.length,current_pages:keys,batch_number:s.batch_index+1,batch_count:nb},binary}];"
+      }
+    },
+    {
+      "id": "3ab4bd2c-c918-439e-b73f-a98feddf187f",
+      "name": "Merge Extraction Pass",
+      "notes": "Merges the AI's updates into the form. Completion = AI says complete AND no field is still open (open = unfilled and not marked not_in_pdf). Stops at the pass limit; throws naming missing critical fields.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        80,
+        3872
+      ],
+      "parameters": {
+        "jsCode": "const prev = $('Prepare Pass').last().json;\nconst billLabel = prev.bill_number || prev.bill_id;\nconst isFilled = v => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && v.length === 0);\nconst nb = prev.image_batches.length;\nconst bi = prev.batch_index;\nconst sweep = prev.sweep || 0;\nconst MAX_SWEEPS = prev.max_sweeps || 5;\nconst verifying = !!prev.verifying;\nconst retries = prev.retries || 0;\nconst calls = (prev.total_calls || 0) + 1;\nconst form = { ...prev.form };\nconst notFound = {};\nfor (const [k, v] of Object.entries(prev.not_found_in || {})) notFound[k] = [...v];\nconst flags = { ...(prev.sweep_flags || {}) };\nlet changes = prev.sweep_changes || 0;\n\nlet parseNote = null;\nlet env = null;\nconst rawOut = $input.first().json.output;\nconst raw = (rawOut === undefined || rawOut === null) ? '' : String(rawOut).trim();\nif (raw === '') {\n  parseNote = 'AI returned empty output';\n} else {\n  const t = raw.replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/, '');\n  try { env = JSON.parse(t); } catch (e) { parseNote = 'AI returned invalid/truncated JSON: ' + e.message; }\n}\nconst usable = !!(env && typeof env === 'object');\n\nif (usable) {\n  const upd = (env.updates && typeof env.updates === 'object') ? env.updates : {};\n  for (const k of Object.keys(upd)) {\n    if (!prev.fields.includes(k)) continue;\n    if (isFilled(upd[k])) {\n      if (isFilled(form[k]) && JSON.stringify(form[k]) !== JSON.stringify(upd[k])) changes++;\n      form[k] = upd[k]; delete notFound[k];\n    }\n  }\n  // 'not_in_pdf' only means: not on the pages shown in THIS batch. It is credited to this batch only.\n  const st = (env.field_status && typeof env.field_status === 'object') ? env.field_status : {};\n  for (const k of Object.keys(st)) {\n    if (!prev.fields.includes(k) || isFilled(form[k])) continue;\n    if (st[k] === 'not_in_pdf' && !(notFound[k] || []).includes(bi)) notFound[k] = [...(notFound[k] || []), bi];\n  }\n  flags[bi] = env.extraction_complete === true;\n}\n\n// A field is only absent once EVERY image batch has reported it absent.\nconst resolved = k => (notFound[k] || []).length >= nb;\nconst open = prev.fields.filter(k => !isFilled(form[k]) && !resolved(k));\nconst base = { ...prev, form, not_found_in: notFound, sweep_flags: flags, sweep_changes: changes, total_calls: calls, last_note: (env && env.reason) || parseNote || null, extraction_status: 'continue' };\nconst bin = $('Build Form + Page Images').first().binary;\n\n// unusable AI answer: retry the same batch (max 2 retries)\nif (!usable && retries < 2) return [{ json: { ...base, retries: retries + 1 }, binary: bin }];\n// next image batch of this sweep\nif (bi < nb - 1) return [{ json: { ...base, batch_index: bi + 1, retries: 0 }, binary: bin }];\n\n// ---- end of a full sweep over all batches ----\nconst allFlags = Array.from({ length: nb }, (_, i) => flags[i] === true).every(Boolean);\nconst nextSweep = (v) => [{ json: { ...base, batch_index: 0, sweep: sweep + 1, retries: 0, sweep_flags: {}, sweep_changes: 0, verifying: v }, binary: bin }];\nconst budgetLeft = sweep + 1 < MAX_SWEEPS;\nlet complete = false;\n\nif (!verifying) {\n  // fill phase: everything resolved + every batch confirmed -> a verification sweep must follow\n  if (open.length === 0 && allFlags) {\n    if (budgetLeft) return nextSweep(true);\n    complete = true;\n  } else if (budgetLeft) {\n    return nextSweep(false);\n  }\n} else {\n  // verification sweep: done only when nothing was corrected and every batch confirmed\n  if (open.length === 0 && allFlags && changes === 0) {\n    complete = true;\n  } else if (budgetLeft) {\n    return nextSweep(true);\n  }\n}\n\nconst CRITICAL = ['bill_number', 'bill_date', 'vendor_name', 'grand_total', 'line_items'];\nconst critOpen = open.filter(k => CRITICAL.includes(k));\nconst pagesTotal = prev.image_batches.flat().length;\nif (!complete && critOpen.filter(k => k !== 'line_items').length && !['payment_receipt', 'other'].includes(form.document_type)) {\n  const noText = String(prev.text || '').trim().length <= 20;\n  const diag = noText ? ' The PDF has no text layer and OCR found no text, so it is a scanned/photographed image' + (base.last_note ? ' that the AI could not read (' + base.last_note + ')' : '') + '. Ask for a clearer rescan or re-upload the file.' : (base.last_note ? ' Last AI note: ' + base.last_note + '.' : '');\n  throw new Error(`Extraction incomplete for bill ${billLabel} (id ${prev.bill_id}) after reviewing all ${pagesTotal} page image(s) in ${nb} batch(es) over ${sweep + 1} sweep(s) (${calls} AI calls). Still missing: ${critOpen.join(', ')}.${prev.render_error ? ' Page render failed: ' + prev.render_error + '.' : ''}${diag} Check the PDF in Zoho.`);\n}\nconst finalForm = { ...form, line_items: Array.isArray(form.line_items) ? form.line_items : [], line_items_missing: !Array.isArray(form.line_items) || form.line_items.length === 0, extraction_passes: calls, extraction_sweeps: sweep + 1, extraction_verified: complete && verifying, extraction_image_batches: nb, extraction_image_bytes: prev.image_bytes_total, extraction_complete: complete, extraction_open_fields: open };\nreturn [{ json: { extraction_status: 'complete', output: JSON.stringify(finalForm) } }];"
+      }
+    },
+    {
+      "id": "0079f583-692f-410c-88ca-725d080ad057",
+      "name": "Extraction Complete?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        304,
+        3872
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "7a1f0c52-3b8e-4f0a-9d11-5c2e7a9b1d01",
+              "leftValue": "={{ $json.extraction_status }}",
+              "rightValue": "complete",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fdcab572-e782-4e25-a9f1-cf6f53125693",
+      "name": "Split Bill Page Images",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1744,
+        4256
+      ],
+      "parameters": {
+        "jsCode": "const res=$input.first().json || {};const pages=res.pages || [];const out=[];\nfor(let i=0;i<pages.length;i++){const p=pages[i],n=p.page_number || i+1;if(!p.png_base64)throw new Error('Missing image page '+n);out.push({json:{page_number:n,page_count:res.page_count || pages.length},binary:{data:await this.helpers.prepareBinaryData(Buffer.from(p.png_base64,'base64'),'page_'+n+'.png','image/png')},pairedItem:{item:0}});}\nif(!out.length)return [{json:{render_error:JSON.stringify(res.error || res.message || 'no pages'),page_count:res.page_count || 0}}];\nreturn out;"
+      }
+    },
+    {
+      "id": "0b7efee4-5654-44ee-84ff-74171be5dc6d",
+      "name": "Compress Bill Page Images",
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "position": [
+        -1120,
+        4064
+      ],
+      "parameters": {
+        "operation": "resize",
+        "width": 1800,
+        "height": 2400,
+        "resizeOption": "onlyIfLarger",
+        "options": {
+          "fileName": "=bill_page_{{ $json.page_number }}.jpg",
+          "format": "jpeg",
+          "quality": 85
+        }
+      }
+    },
+    {
+      "id": "47bf39f6-5bd7-4656-a8ff-00597ede2152",
+      "name": "Bill Page Rendered?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -1584,
+        4256
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ !!$json.page_number }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fe522500-0fed-467b-b062-0cb32535024b",
+      "name": "Build Missing Attachment Audit",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2976,
+        3856
+      ],
+      "parameters": {
+        "jsCode": "return [{json:{output:JSON.stringify({source_status:'attachment_missing',summary_error:'Attachment missing',line_items:[],line_items_missing:true,extraction_complete:false,extraction_open_fields:['all']})}}];"
+      }
+    },
+    {
+      "id": "aa7e73bd-1646-4e6b-b942-7207f48ecfb6",
+      "name": "PO Lookup Needed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1328,
+        3424
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ !!$json.purchaseorder_id && !['attachment_missing','vendor_bill_missing'].includes($('Parse Extracted Bill').first().json.source_status) && $('Parse Extracted Bill').first().json.document_type !== 'payment_receipt' && $('Parse Extracted Bill').first().json.document_type !== 'other' && Array.isArray($('Parse Extracted Bill').first().json.line_items) && $('Parse Extracted Bill').first().json.line_items.length > 0 }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6fe7e48a-00a5-47bb-b74e-3bee60955ebd",
+      "name": "Validate Audit Comment Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2288,
+        2336
+      ],
+      "parameters": {
+        "jsCode": "for(const item of $input.all()){let r=item.json.structuredContent || item.json.content?.[0]?.text || item.json;if(typeof r==='string')r=JSON.parse(r);const d=r.data || r;if(r.status==='failure' || (d.code!==undefined && Number(d.code)!==0))throw new Error('Books audit comment failed: '+(d.message || JSON.stringify(d)));}return $input.all();"
+      }
+    },
+    {
+      "id": "72971fa3-818d-44a1-bfe4-de3db24bcdd8",
+      "name": "Needs Compression?",
+      "notes": "Only pages larger than 2 MB go through GraphicsMagick (Compress Bill Page Images). Smaller pages skip it - the compressor fails intermittently when many bills run at once.",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -1344,
+        4160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c3d9a6e2-5b1f-4a7c-8e20-4f6b9d1a7c11",
+              "leftValue": "={{ Number($binary.data?.bytes ?? 0) }}",
+              "rightValue": 2097152,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "36431840-4ffc-4f0a-a7fb-11a17b965a2f",
+      "name": "Merge Page Images",
+      "notes": "Recombines compressed (large) and untouched (small) pages. Build Form + Page Images sorts them by page number.",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -896,
+        4160
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "c85ebfcb-4ad4-4da6-bd36-974a1155929f",
+      "name": "Check Rendered Pages",
+      "notes": "Validates each rendered PNG (chunk structure + CRC32). Corrupt/missing render -> retry at lower dpi (150, 120, 100). Uses $runIndex as the attempt counter.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1100,
+        4540
+      ],
+      "parameters": {
+        "jsCode": "const res = $input.first().json || {};\nconst attempt = $runIndex; // 0 = first render (200 dpi)\nconst MAX_ATTEMPTS = 4;     // dpi 200, 150, 120, 100\n\nconst crcTable = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; } return t; })();\nfunction crc32(buf, start, end) { let c = 0xffffffff; for (let i = start; i < end; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }\n\nfunction pngOk(buf) {\n  if (buf.length < 45) return false;\n  const sig = [137, 80, 78, 71, 13, 10, 26, 10];\n  for (let i = 0; i < 8; i++) if (buf[i] !== sig[i]) return false;\n  let pos = 8, sawIdat = false;\n  while (pos + 12 <= buf.length) {\n    const len = buf.readUInt32BE(pos);\n    const type = buf.toString('latin1', pos + 4, pos + 8);\n    const next = pos + 12 + len;\n    if (next > buf.length) return false;\n    if (crc32(buf, pos + 4, pos + 8 + len) !== buf.readUInt32BE(pos + 8 + len)) return false;\n    if (type === 'IDAT') sawIdat = true;\n    if (type === 'IEND') return sawIdat && next === buf.length;\n    pos = next;\n  }\n  return false;\n}\n\nconst pages = Array.isArray(res.pages) ? res.pages : [];\nconst good = [], bad = [];\nfor (const p of pages) {\n  let ok = false;\n  try { ok = !!p.png_base64 && pngOk(Buffer.from(p.png_base64, 'base64')); } catch (e) { ok = false; }\n  (ok ? good : bad).push(p);\n}\n\nif (pages.length > 0 && bad.length === 0) {\n  return [{ json: { ...res, render_ok: true, render_attempt: attempt } }];\n}\nif (attempt + 1 < MAX_ATTEMPTS) {\n  return [{ json: { render_ok: false, render_attempt: attempt + 1, reason: pages.length ? 'corrupt PNG page(s): ' + bad.map(p => p.page_number).join(',') : 'no pages returned' } }];\n}\n// attempts exhausted: hand off to the embedded-image fallback, keeping any intact pages\nconst why = pages.length ? 'rendered page image(s) ' + bad.map(p => p.page_number).join(',') + ' were corrupt on all ' + MAX_ATTEMPTS + ' render attempts (200/150/120/100 dpi)' : 'render service returned no pages after ' + MAX_ATTEMPTS + ' attempts' + (res.error ? ': ' + (res.error.message || JSON.stringify(res.error)) : '');\nreturn [{ json: { render_ok: false, give_up: true, render_attempt: attempt, reason: why, bad_pages: bad.map(p => p.page_number), good_pages: good, page_count: res.page_count || pages.length } }];"
+      }
+    },
+    {
+      "id": "32150f95-fda2-4dce-9a9b-33d4abd9ddc8",
+      "name": "Render OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -900,
+        4540
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "5b2f8d1c-7e44-4a9d-b3a6-0c1e9f7d2a31",
+              "leftValue": "={{ !!$json.render_ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "37703138-ffa0-4091-86fe-9e306e0dc2bb",
+      "name": "Reattach PDF For Re-render",
+      "notes": "Re-sends the original PDF to Render PDF Pages with render_attempt set (dpi 150 -> 120 -> 100).",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1100,
+        4680
+      ],
+      "parameters": {
+        "jsCode": "const att = $('Attach PDF For Render').first();\nconst prev = $input.first().json;\nreturn [{ json: { text: att.json.text || '', render_attempt: prev.render_attempt || 1, give_up: !!prev.give_up, reason: prev.reason || null, bad_pages: prev.bad_pages || [], good_pages: prev.good_pages || [], page_count: prev.page_count || null }, binary: att.binary }];"
+      }
+    },
+    {
+      "id": "e1c318a5-9207-439e-9179-96dce274a5bc",
+      "name": "More Render Attempts?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -900,
+        4680
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "9d4c1b7e-3a52-4f68-8c10-6e2a7b5d9f44",
+              "leftValue": "={{ !$json.give_up }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e45baa83-bfe4-41ed-afa8-09dcbfd2b7d4",
+      "name": "Embedded Image Fallback",
+      "notes": "Last resort when the render service keeps returning corrupt PNGs: extracts the embedded JPEG (DCTDecode) image(s) straight out of the PDF bytes. Keeps intact rendered pages. Output shape matches Split Bill Page Images.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -700,
+        4760
+      ],
+      "parameters": {
+        "jsCode": "const prev = $input.first().json;\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst s = buf.toString('latin1');\nconst SOI = Buffer.from([0xff, 0xd8]);\nconst EOI = Buffer.from([0xff, 0xd9]);\n\n// 1) pull every DCTDecode (JPEG) image stream out of the PDF bytes\nconst jpgs = [];\nlet idx = 0;\nwhile ((idx = s.indexOf('DCTDecode', idx)) !== -1) {\n  const st = s.indexOf('stream', idx);\n  if (st === -1) break;\n  let start = st + 6;\n  if (s[start] === '\\r') start++;\n  if (s[start] === '\\n') start++;\n  const end = s.indexOf('endstream', start);\n  if (end === -1) break;\n  const soi = buf.indexOf(SOI, start);\n  const eoi = buf.lastIndexOf(EOI, end);\n  if (soi !== -1 && soi < end && eoi > soi) jpgs.push(buf.subarray(soi, eoi + 2));\n  idx = end;\n}\n\n// 2) map images to pages\nconst pageCount = Number(prev.page_count) || jpgs.length;\nconst good = new Map((prev.good_pages || []).map(p => [Number(p.page_number), p]));\nlet pick;\nif (jpgs.length === pageCount) pick = n => jpgs[n - 1];\nelse if (pageCount === 1 && jpgs.length > 1) { const big = jpgs.reduce((a, b) => (b.length > a.length ? b : a)); pick = () => big; }\nelse pick = () => null;\n\nconst out = [];\nfor (let n = 1; n <= pageCount; n++) {\n  if (good.has(n)) {\n    out.push({ json: { page_number: n, page_count: pageCount, source: 'render' }, binary: { data: await this.helpers.prepareBinaryData(Buffer.from(good.get(n).png_base64, 'base64'), 'page_' + n + '.png', 'image/png') }, pairedItem: { item: 0 } });\n    continue;\n  }\n  const jpg = pick(n);\n  if (jpg) out.push({ json: { page_number: n, page_count: pageCount, source: 'embedded_jpeg' }, binary: { data: await this.helpers.prepareBinaryData(jpg, 'page_' + n + '.jpg', 'image/jpeg') }, pairedItem: { item: 0 } });\n}\nif (!out.length) return [{ json: { render_error: JSON.stringify((prev.reason || 'render failed') + '; no embedded JPEG image could be extracted from the PDF'), page_count: pageCount || 0 } }];\nreturn out;"
+      }
+    },
+    {
+      "id": "b54b4b46-ae57-4725-97ce-f2d6d1585e88",
+      "name": "Extract text - Stop and Error",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        -2288,
+        4560
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'Extract text (Mistral OCR) failed after 3 tries: ' + ($json.error?.message || $json.error || JSON.stringify($json)) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Wait2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract text": {
+      "main": [
+        [
+          {
+            "node": "Normalize Extracted Text1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Extract text - Stop and Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MCP Client2": {
+      "main": [
+        [
+          {
+            "node": "matchenginefixed3",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Track Retry Count (Get PO)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise Input1": {
+      "main": [
+        [
+          {
+            "node": "dedup1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) — OAuth Token1": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request — Download PDF5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request — Download PDF5": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP Request — Download PDF5 - Retry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Merge Extraction Pass",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Agent - Retry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Extracted Bill": {
+      "main": [
+        [
+          {
+            "node": "Get Bill — For Audit Compare1 (raw)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "matchenginefixed3": {
+      "main": [
+        [
+          {
+            "node": "MCP Client6",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get row(s)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "If2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request — Download PDF6": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s)": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request — Download PDF6",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If2": {
+      "main": [
+        [
+          {
+            "node": "Get row(s)4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Get row(s)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait4": {
+      "main": [
+        [
+          {
+            "node": "Get row(s)4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cliq — Workflow Complete Notification": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Wait4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s)4": {
+      "main": [
+        [
+          {
+            "node": "Cliq — Workflow Complete Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract FileUpload ID1": {
+      "main": [
+        [
+          {
+            "node": "Check FileUpload ID Exists1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Bill — For FileUpload1": {
+      "main": [
+        [
+          {
+            "node": "Extract FileUpload ID1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Track Retry Count (FileUpload)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check FileUpload ID Exists1": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) — OAuth Token1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Missing Attachment Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If3": {
+      "main": [
+        [
+          {
+            "node": "Extract text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Extracted Text1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge1": {
+      "main": [
+        [
+          {
+            "node": "If3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "dedup1": {
+      "main": [
+        [
+          {
+            "node": "Get Bill — For FileUpload1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait2": {
+      "main": [
+        [
+          {
+            "node": "Normalise Input1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Track Retry Count (FileUpload)": {
+      "main": [
+        [
+          {
+            "node": "Check Retry Limit (FileUpload)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Retry Limit (FileUpload)": {
+      "main": [
+        [
+          {
+            "node": "Wait (FileUpload Retry)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop - FileUpload MCP Retry Limit Exceeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait (FileUpload Retry)": {
+      "main": [
+        [
+          {
+            "node": "Get Bill — For FileUpload1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Track Retry Count (Audit Compare)": {
+      "main": [
+        [
+          {
+            "node": "Check Retry Limit (Audit Compare)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Retry Limit (Audit Compare)": {
+      "main": [
+        [
+          {
+            "node": "Wait (Audit Compare Retry)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop - Audit Compare MCP Retry Limit Exceeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait (Audit Compare Retry)": {
+      "main": [
+        [
+          {
+            "node": "Get Bill — For Audit Compare1 (raw)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Track Retry Count (Get PO)": {
+      "main": [
+        [
+          {
+            "node": "Check Retry Limit (Get PO)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Retry Limit (Get PO)": {
+      "main": [
+        [
+          {
+            "node": "Wait (Get PO Retry)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop - Get PO MCP Retry Limit Exceeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait (Get PO Retry)": {
+      "main": [
+        [
+          {
+            "node": "MCP Client2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MCP Client6": {
+      "main": [
+        [
+          {
+            "node": "Validate Audit Comment Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Track Retry Count (Add Bill Comment)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Track Retry Count (Add Bill Comment)": {
+      "main": [
+        [
+          {
+            "node": "Check Retry Limit (Add Bill Comment)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Retry Limit (Add Bill Comment)": {
+      "main": [
+        [
+          {
+            "node": "Wait (Add Bill Comment Retry)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop - Add Bill Comment MCP Retry Limit Exceeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait (Add Bill Comment Retry)": {
+      "main": [
+        [
+          {
+            "node": "MCP Client6",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent - Retry": {
+      "main": [
+        [
+          {
+            "node": "AI Agent - Retries Exhausted?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent - Retries Exhausted?": {
+      "main": [
+        [
+          {
+            "node": "AI Agent - Stop and Error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Agent - Wait 30s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent - Wait 30s": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request — Download PDF5 - Retry": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request — Download PDF5 - Retries Exhausted?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request — Download PDF5 - Retries Exhausted?": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request — Download PDF5 - Stop and Error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP Request — Download PDF5 - Wait 30s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request — Download PDF5 - Wait 30s": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request — Download PDF5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Bill — For Audit Compare1 (raw)": {
+      "main": [
+        [
+          {
+            "node": "Get Bill — For Audit Compare1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Track Retry Count (Audit Compare)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Bill — For Audit Compare1": {
+      "main": [
+        [
+          {
+            "node": "Split PO IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Extracted Text1": {
+      "main": [
+        [
+          {
+            "node": "Attach PDF For Render",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attach PDF For Render": {
+      "main": [
+        [
+          {
+            "node": "Render PDF Pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Form + Page Images": {
+      "main": [
+        [
+          {
+            "node": "Prepare Pass",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Pass": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Extraction Pass": {
+      "main": [
+        [
+          {
+            "node": "Extraction Complete?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraction Complete?": {
+      "main": [
+        [
+          {
+            "node": "Parse Extracted Bill",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Pass",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Bill Page Images": {
+      "main": [
+        [
+          {
+            "node": "Bill Page Rendered?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bill Page Rendered?": {
+      "main": [
+        [
+          {
+            "node": "Needs Compression?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Form + Page Images",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Missing Attachment Audit": {
+      "main": [
+        [
+          {
+            "node": "Parse Extracted Bill",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split PO IDs": {
+      "main": [
+        [
+          {
+            "node": "PO Lookup Needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PO Lookup Needed?": {
+      "main": [
+        [
+          {
+            "node": "MCP Client2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "matchenginefixed3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Compression?": {
+      "main": [
+        [
+          {
+            "node": "Compress Bill Page Images",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge Page Images",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Compress Bill Page Images": {
+      "main": [
+        [
+          {
+            "node": "Merge Page Images",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Page Images": {
+      "main": [
+        [
+          {
+            "node": "Build Form + Page Images",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render PDF Pages": {
+      "main": [
+        [
+          {
+            "node": "Check Rendered Pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Rendered Pages": {
+      "main": [
+        [
+          {
+            "node": "Render OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render OK?": {
+      "main": [
+        [
+          {
+            "node": "Split Bill Page Images",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reattach PDF For Re-render",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reattach PDF For Re-render": {
+      "main": [
+        [
+          {
+            "node": "More Render Attempts?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "More Render Attempts?": {
+      "main": [
+        [
+          {
+            "node": "Render PDF Pages",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Embedded Image Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embedded Image Fallback": {
+      "main": [
+        [
+          {
+            "node": "Bill Page Rendered?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner"
+  }
+}
