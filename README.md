@@ -1,5 +1,11 @@
 # Vendor Bill Audit (n8n)
 
+
+
+https://github.com/user-attachments/assets/fb6f6207-6bef-44fc-b5de-fd28a3af40a9
+
+
+
 An n8n workflow that checks every vendor bill entered in Zoho Books against the vendor's own PDF.
 When someone in accounts saves a bill in Books, the workflow:
 1. downloads the attached PDF and reads it with a vision model;
