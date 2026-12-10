@@ -130,8 +130,10 @@ All dates are 2026.
   as a successful run. (Someone else later turned the missing-attachment error into the "Attachment
   missing" audit comment.)
 - **Empty model output (4 Nov).** One bank-charge bill used all 32,768 output tokens and returned an
-  empty string, which crashed the parser with no useful message. Empty or truncated output now
-  raises a clear error.
+  empty string, which crashed the parser with no useful message. I made empty or truncated output
+  raise a clear error. In the form-filling loop below, such an answer is now retried twice for the
+  same batch before the loop moves on; the run stops only if a critical field is still missing at
+  the end, and the error then names the last AI note.
 - **Form-filling extraction (4 Nov).** One prompt used to ask for the whole bill in one answer: it got
   everything or nothing, with no way to tell what was missed. Now the workflow holds an empty 31-field
   form, and the model fills it over several calls. Each time, it gives a reason for every field it
