@@ -138,8 +138,9 @@ All dates are 2026.
   leaves empty (`not_in_pdf` or `unreadable`).
 - **Page images and a vision model (4 Nov).** Some PDFs have a text layer that is garbled but longer
   than 20 characters, so they never reached OCR. The workflow now renders each page to an image and
-  sends the images too, a technique I reused from another internal workflow. To support images I
-  switched the model from `deepseek-v4-flash` to `qwen/qwen3.7-flash`.
+  sends the images too, a technique I reused from another internal workflow. The pages are rendered
+  by the PDF service I built and maintain on Zoho Catalyst (the same one my artwork review uses). To
+  support images I switched the model from `deepseek-v4-flash` to `qwen/qwen3.7-flash`.
 - **Every page read before anything counts as missing (15 Nov).** A 10-page bill came back with no
   grand total: the last batch marked it "not in PDF" without the model ever seeing the page that had
   it. The 3-pass cap is replaced by these rules:
@@ -223,8 +224,8 @@ You would need:
 - a Data Table holding OAuth tokens, refreshed by a separate workflow;
 - an OpenRouter key;
 - Mistral (for OCR);
-- the PDF render service from
-  [N8N-Artwork-Compliance-Review](https://github.com/Paras22Negi/N8N-Artwork-Compliance-Review)
-  (`/render-page`).
+- the PDF render service (my own, also used by the artwork review; source in
+  [N8N-Artwork-Compliance-Review](https://github.com/Paras22Negi/N8N-Artwork-Compliance-Review/tree/main/extractor),
+  endpoint `/render-page`).
 
 Then fill in every placeholder. **The webhook has no authentication. Add some before exposing it.**

@@ -21,7 +21,7 @@ design moved:
 |---|---|
 | A short single-shot GPT-4.1 prompt over the text layer | A multi-pass form-filling loop with page images and a batch protocol |
 | OAuth token requests built from HTTP nodes, with credentials inside the nodes | Tokens read from a Data Table, refreshed by a separate workflow |
-| Page rendering on a free host, with a wake-up loop for cold starts | A hosted render service, with validation and fallbacks |
+| Page rendering on a free host, with a wake-up loop for cold starts | My PDF render service on Zoho Catalyst (shared with the artwork review), with validation and fallbacks |
 | Match engine v1: one PO, IGST read from a field that doesn't exist | `matchenginefixed3`: several POs merged, taxes read from `taxes[]`, buyer state from the branch GSTIN, order-independent line matching, GSTIN trusted over a differing trade name, marketplace vendors, "unverified" handling |
 | An audit Data Table for duplicate detection, and an auto-approve call | Neither is connected in the current version. The record of an audit is the Books comment and the Error Count field. |
 
