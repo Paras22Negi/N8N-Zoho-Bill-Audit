@@ -189,6 +189,32 @@ In the workflow itself (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)):
 - The three write-backs run one after another, so if posting the comment fails, the Error Count field
   and the chat alert are skipped too.
 
+## Side note: experience and pathway
+
+This section covers what the rest of the README leaves out: how I tracked down the problems, where my first reading was wrong, and what I would do next. All dates are 2026.
+
+**First approach**
+- **Bad input?** My first guess for the early-November failures was that the webhook was sending incomplete data, so I asked for clear "this is missing" errors. I opened five of the failed runs. All five had complete payloads and all five failed at the same node, so I looked at the shape of the Books response instead. I didn't go through the other failed runs one by one. New bills showed whether the fix worked.
+- **Where the form lives.** The form-filling loop started as my idea to keep the form in the agent's chat memory and loop until the model said it was finished. Before it was built, the form moved into workflow state. I also changed what "finished" means: the model checks the form against the PDF. A test that every field is filled would loop forever on a bill that simply doesn't print some field.
+- **Why page images.** I had already used page images in October on a ledger-reconciliation workflow I maintain. There, a prompt rule telling the model which row held the closing balance didn't stop it misreading the table. Showing it the rendered page did. That is why I went to images here instead of writing more prompt rules.
+
+**What broke in production**
+- **Tests on the wrong version.** My first test runs ran the old code. n8n's production webhook only runs the published version, and my fix was still a draft. Lesson: check which version a test run used before trusting its result.
+- **My own bug.** The fallback I wrote for failed page compression used a helper that n8n Code nodes don't allow. Soon after I published it, it crashed a bill with a large page. I rewrote it to reuse the original page's reference instead of reading its bytes, then re-ran that bill, and it succeeded.
+- **A clear scan that looked unreadable.** At first one scanned bill looked like a bad scan: OCR returned nothing and the model called the page "mostly black". The original PDF turned out to be a clear invoice. The PNG the model had been sent was what was broken. Lesson: check what the model actually received before blaming the document.
+- **The compression errors, misread.** I first put them down to the image tool failing when several runs hit it at once. Once I found the truncated renders, the more likely cause was damaged PNGs reaching the compressor, so the 2 MB gate treated a symptom. The render check and the embedded-JPEG fallback work around the real problem.
+- **Silent damage before the check.** Until the render check existed, nothing noticed a damaged page image. If a bill had a good text layer, it was read from the text alone and the run looked normal. So some earlier runs may have been read without a usable image. That was never measured.
+- **Probing the render service (mine) directly.** I called it from outside n8n with the problem PDF. At 50 dpi (a PNG of about 233 KB) the image arrived whole. Larger responses lost a different amount on identical calls, so it isn't a fixed size cap. Gzip on the wire didn't help. I found no documented response-size limit, and the 30-second request timeout didn't explain it. An n8n test run with no other bill rendering still got four damaged renders, which ruled out concurrency. A render that takes 0.3 s on my laptop took 12–70 s on the hosted instance.
+
+**Trade-offs I chose**
+- **No mass re-run of the ~150 failed runs.** Each re-run posts a real Books comment and can send a chat alert, and many of the failed runs were probably the same bill retried. After three test bills passed, I let new bills confirm the fix. When failures came back in mid-November, I re-ran each distinct bill once, and only if it had no later successful run.
+- **A narrow embedded-image fallback.** It only helps when a page is a scan stored as a JPEG. A normal digital PDF has no single picture to pull out, other image encodings aren't handled, and page rotation and cropping are ignored. In return it sends the original scan at full resolution, with no re-rendering. The first bill it recovered was stored sideways, and the model still read it.
+- **Checking before publishing.** Publishing in n8n sends the whole draft live, including edits someone else has saved but not published. Someone else was editing this workflow at the same time, so before each publish on 15 Nov I checked who had saved since my last version.
+
+**Where it could go next**
+- **Safe large renders at the source.** Render once, keep the image for a few minutes, and let n8n fetch it in sections of about 128 KB, each with a checksum, retrying any bad section. One catch: the service can run more than one instance. A section request may reach an instance that doesn't hold the image, and n8n must then ask for a new render. For the problem scan, JPEG instead of PNG would also shrink a 200 dpi page from about 2.6 MB to about 0.66 MB of base64.
+- **Fail softer.** Turn an unreadable document into an audit result ("Document unreadable") instead of a failed run. Add a timeout to the model step, which today has only an output-token cap.
+
 ## Repository layout
 
 | Path | What |
